@@ -82,6 +82,8 @@ public partial class CustomTaskbarWindow : Window
     private string _traySignature = "\0not-built";
     /// <summary>Barre native cachée par l'hôte : ne plus interroger UIA (source cloaked, timeouts ~60 s).</summary>
     private bool _nativeHidden;
+    /// <summary>Boutons UIA dernièrement construits (réutilisables sans UIA quand la barre native est cachée).</summary>
+    private List<TrayButtonInfo> _cachedTrayButtons = new();
     private bool _isPointerOverBar;
     private bool _isPointerOverPreview;
     private bool _restoreAfterSyntheticClick;
@@ -205,6 +207,7 @@ public partial class CustomTaskbarWindow : Window
         if (changed)
         {
             _traySignature = "\0not-built";
+            _cachedTrayButtons = new List<TrayButtonInfo>();
             RefreshTrayIcons();
         }
     }
@@ -1653,20 +1656,38 @@ public partial class CustomTaskbarWindow : Window
     public void RefreshTrayIcons()
     {
         if (_trayPanel is null || !_hasMonitorContext) return;
-        // Barre native cachée : sa source UIA/DWM est cloaked et hors écran, chaque
-        // requête y expire (~60 s) et fige l'UI. Les boutons déjà construits
-        // (icônes capturées avant le masquage) restent en place et fonctionnels.
-        if (_nativeHidden && _trayPanel.Children.Count > 0) return;
 
-        IReadOnlyList<TrayButtonInfo> buttons;
-        try { buttons = NativeTrayService.GetButtons(_monitorPx); }
-        catch (Exception ex)
+        // Quand la barre native est cachée, l'UIA sur le pont XAML cloqué peut
+        // bloquer ~60 s : on réutilise les boutons déjà construits (qui gardent
+        // leurs icônes capturées) plutôt que de ré-interroger l'UIA. Cela permet
+        // aussi au tray de persister et de se ré-afficher au changement de bureau
+        // virtuel (SetMonitorContext réinitialise la signature puis appelle ici).
+        bool nativeHidden = _nativeHidden;
+        IReadOnlyList<TrayButtonInfo> uiaButtons;
+        if (nativeHidden && _cachedTrayButtons.Count > 0)
         {
-            FileLog.Write("taskbar", $"Énumération tray échouée : {ex.Message}");
-            return;
+            uiaButtons = _cachedTrayButtons;
+        }
+        else
+        {
+            try { uiaButtons = NativeTrayService.GetButtons(_monitorPx); }
+            catch (Exception ex)
+            {
+                FileLog.Write("taskbar", $"Énumération tray échouée : {ex.Message}");
+                return;
+            }
+            _cachedTrayButtons = uiaButtons.ToList();
         }
 
-        string signature = string.Join("|", buttons.Select(b => $"{b.ClassName}:{b.Name}@{b.PhysicalRect.Left},{b.PhysicalRect.Top}"));
+        // Complément registre : icônes de débordement (Docker Desktop, pilotes
+        // graphiques…) que l'UIA ne trouve pas toujours dans le pont XAML.
+        // Filtrage vivant (exe existant + processus en cours) + dédup par exe :
+        // évite d'afficher ~77 entrées historiques en glyphes-littéraux.
+        var registryButtons = NativeTrayService.GetRegistryButtons();
+        var uiaNames = new HashSet<string>(uiaButtons.Select(b => b.Name), StringComparer.OrdinalIgnoreCase);
+        var buttons = uiaButtons.Concat(registryButtons.Where(b => !uiaNames.Contains(b.Name))).ToList();
+
+        string signature = string.Join("|", buttons.Select(b => $"{b.ClassName}:{b.Name}|{b.ExecutablePath ?? string.Empty}|{b.IsPromoted}"));
         if (signature == _traySignature) return;
         _traySignature = signature;
 
@@ -1681,21 +1702,28 @@ public partial class CustomTaskbarWindow : Window
         bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
         double crossSize = Math.Min(44, Math.Max(32, _settings.EffectiveHeightDip - 10));
 
-        // Icônes affichées dans de vrais boutons de la barre — aucune fenêtre
-        // superposée en permanence. Sources, par ordre : PrintWindow hors écran
-        // (noir sur la surface XAML de Windows 11, repli ci-dessous), cache de
-        // bitmaps capturés via miniatures DWM transitoires photographiées puis
-        // fermées (CaptureTrayIconsAsync), glyphe textuel en dernier recours.
+        // Sources d'icône, par ordre : PrintWindow hors écran (noir sur la surface
+        // XAML de Windows 11, repli ci-dessous), cache de bitmaps capturés via
+        // miniatures DWM transitoires photographiées puis fermées,
+        // IconSnapshot PNG (registre), glyphe textuel en dernier recours.
         BitmapSource? trayBitmap = null;
-        IntPtr trayWindow = buttons[0].SourceHandle;
-        if (trayWindow != IntPtr.Zero)
+        IntPtr trayWindow = buttons.FirstOrDefault(b => b.SourceHandle != IntPtr.Zero)?.SourceHandle ?? IntPtr.Zero;
+        if (trayWindow != IntPtr.Zero && !nativeHidden)
             trayBitmap = TrayIconCapture.CaptureTrayWindow(trayWindow);
 
         var pendingCapture = new List<(Button Button, TrayButtonInfo Info, string Key)>();
 
         foreach (var trayButton in buttons)
         {
-            double alongDip = Math.Clamp(trayButton.PhysicalRect.Width / _monitorScale, 28, 44);
+            double alongDip;
+            if (trayButton.IsRegistryOnly)
+            {
+                alongDip = 32; // pas de rect physique : taille par défaut
+            }
+            else
+            {
+                alongDip = Math.Clamp(trayButton.PhysicalRect.Width / _monitorScale, 28, 44);
+            }
             var button = new Button
             {
                 Width = horizontal ? alongDip : crossSize,
@@ -1705,21 +1733,43 @@ public partial class CustomTaskbarWindow : Window
                 BorderThickness = new Thickness(0),
                 Focusable = false,
                 ToolTip = trayButton.Name,
+                Tag = trayButton.IsRegistryOnly ? "registry" : null,
             };
 
             string cacheKey = TrayIconCacheKey(trayButton);
             BitmapSource? icon = null;
-            if (trayBitmap is not null)
+            if (!trayButton.IsRegistryOnly && trayBitmap is not null)
             {
                 icon = TrayIconCapture.Crop(trayBitmap, trayButton.PhysicalRect, trayButton.SourceHandle);
             }
-            else if (_trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
+            else if (!trayButton.IsRegistryOnly && _trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
             {
                 icon = cachedIcon;
             }
+            else if (trayButton.IsRegistryOnly && trayButton.IconSnapshot is { Length: > 0 })
+            {
+                // Icône registre-only : dessiner le snapshot PNG du registre
+                // (vrai rendu, pas un glyphe littéral).
+                try
+                {
+                    using var ms = new MemoryStream(trayButton.IconSnapshot);
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.StreamSource = ms;
+                    image.EndInit();
+                    image.Freeze();
+                    icon = image;
+                    _trayIconCache[cacheKey] = icon;
+                }
+                catch { /* snapshot illisible : repli glyphe ci-dessous */ }
+            }
             else
             {
-                pendingCapture.Add((button, trayButton, cacheKey));
+                // Icônes registre-only sans snapshot ou UIA non capturées :
+                // capture asynchrone si UIA.
+                if (!trayButton.IsRegistryOnly)
+                    pendingCapture.Add((button, trayButton, cacheKey));
             }
 
             button.Content = icon is not null
@@ -1903,15 +1953,33 @@ public partial class CustomTaskbarWindow : Window
                 ShowHiddenFlyout(key, button, anchor);
                 break;
             default:
-                bool invoked = false;
-                // Barre native cachée : UIA sur la source cloquée peut bloquer
-                // l'UI (~60 s) — aller directement au clic posté (SyntheticTrayClick).
-                if (!_nativeHidden)
+                // Icône registre-only : pas d'élément UIA, activer le processus
+                // via son chemin exe (sans toucher à la barre native ni UIA).
+                if (button.IsRegistryOnly)
                 {
-                    try { invoked = NativeTrayService.Invoke(button, _monitorPx); }
-                    catch { /* repli synthétique ci-dessous */ }
+                    if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
+                    {
+                        ActivateAppByExecutablePath(button.ExecutablePath);
+                        break;
+                    }
+                    // Pas de chemin exe : repli UIA / clic synthétique.
+                    bool invoked = false;
+                    try { invoked = NativeTrayService.InvokeByName(button.Name, _monitorPx); }
+                    catch { /* repli synthétique */ }
+                    if (!invoked) SyntheticTrayClick(button, rightButton: false);
                 }
-                if (!invoked) SyntheticTrayClick(button, rightButton: false);
+                else
+                {
+                    bool invoked = false;
+                    if (!_nativeHidden)
+                    {
+                        // Barre native cachée : UIA sur la source cloquée peut bloquer
+                        // l'UI (~60 s) — aller directement au clic posté (SyntheticTrayClick).
+                        try { invoked = NativeTrayService.Invoke(button, _monitorPx); }
+                        catch { /* repli synthétique */ }
+                    }
+                    if (!invoked) SyntheticTrayClick(button, rightButton: false);
+                }
                 break;
         }
     }
@@ -1983,6 +2051,30 @@ public partial class CustomTaskbarWindow : Window
     {
         try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
         catch (Exception ex) { FileLog.Write("taskbar", $"Ouverture de {uri} échouée : {ex.Message}"); }
+    }
+
+    private static void ActivateAppByExecutablePath(string exePath)
+    {
+        try
+        {
+            var fileName = System.IO.Path.GetFileNameWithoutExtension(exePath.Trim());
+            var processes = Process.GetProcessesByName(fileName);
+            bool found = false;
+            foreach (var proc in processes)
+            {
+                try
+                {
+                    RunningWindowTracker.Activate(proc.MainWindowHandle);
+                    found = true;
+                }
+                catch { /* fenêtre cloquée / protégée */ }
+            }
+            if (!found)
+            {
+                FileLog.Write("taskbar", $"Aucun processus lancé pour {exePath}");
+            }
+        }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Activation application par exe échouée : {ex.Message}"); }
     }
 
     private void ShowVolumeFlyout(string key, UIElement anchor)
@@ -2149,20 +2241,42 @@ public partial class CustomTaskbarWindow : Window
     {
         var panel = new StackPanel();
         panel.Children.Add(FlyoutHeader("⌃ " + Loc.Get("Taskbar_HiddenIcons")));
-        var note = FlyoutLine(Loc.Get("Taskbar_HiddenIconsNote"), muted: true);
-        note.MaxWidth = 260;
-        panel.Children.Add(note);
-        panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenHiddenIcons"), () =>
+
+        // Icônes de débordement (non promues au registre : IsPromoted == 0).
+        // On les liste ici sans invoquer la barre native (ce qui réactiverait
+        // le chevron / TopLevelWindowForOverflowXamlIsland).
+        var overflow = NativeTrayService.GetRegistryButtons()
+            .Where(b => b.IsPromoted == 0)
+            .ToList();
+
+        if (overflow.Count > 0)
         {
-            CloseTrayFlyout();
-            bool invoked = false;
-            if (!_nativeHidden)
+            // Afficher les icônes cachées directement dans le flyout DeskSphere.
+            // Chaque entrée active son application associée par chemin exe,
+            // sans toucher à la barre native ni UIA.
+            foreach (var entry in overflow)
             {
-                try { invoked = NativeTrayService.Invoke(button, _monitorPx); }
-                catch { /* repli synthétique */ }
+                panel.Children.Add(FlyoutButton(entry.Name, () =>
+                {
+                    CloseTrayFlyout();
+                    if (!string.IsNullOrWhiteSpace(entry.ExecutablePath))
+                        ActivateAppByExecutablePath(entry.ExecutablePath);
+                }));
             }
-            if (!invoked) SyntheticTrayClick(button, rightButton: false);
-        }));
+        }
+        else
+        {
+            // Aucun enregistrement caché vivant : proposer le bouton pour
+            // ouvrir le chevron natif (comportement d'origine, en repli).
+            panel.Children.Add(FlyoutLine("Aucune icône cachée", muted: true));
+            panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenHiddenIcons"), () =>
+            {
+                CloseTrayFlyout();
+                try { NativeTrayService.InvokeByName(button.Name, _monitorPx); }
+                catch { /* ignoré */ }
+            }));
+        }
+
         ShowFlyout(key, panel, 300, anchor);
     }
 
@@ -2174,11 +2288,38 @@ public partial class CustomTaskbarWindow : Window
     /// frapperait le bureau — messages postés directement à la fenêtre tray
     /// aux coordonnées client d'origine (SourceRectRelative), qu'elle traite
     /// même cloquée.
+    /// Icônes registre-only : pas de rect physique — on tente de retrouver le
+    /// bouton via UIA (nom), puis on active le processus associé si possible.
     /// </summary>
     private void SyntheticTrayClick(TrayButtonInfo button, bool rightButton)
     {
         HidePreviews();
         CloseTrayFlyout();
+
+        // Icône registre-only : pas de rect physique ni de handle source.
+        // Retenter l'UIA par nom pour obtenir un rect, puis cliquer.
+        if (button.IsRegistryOnly)
+        {
+            var fresh = NativeTrayService.GetButtons(_monitorPx);
+            var match = fresh.FirstOrDefault(b =>
+                string.Equals(b.Name, button.Name, StringComparison.OrdinalIgnoreCase));
+            if (match is not null && !match.IsRegistryOnly)
+            {
+                // Retrouvé via UIA : cliquer normalement.
+                SyntheticTrayClick(match with { }, rightButton);
+                return;
+            }
+            // Toujours introuvable : ne pas réactiver la barre native (InvokeClock/
+            // chevron réouvrirait TopLevelWindowForOverflowXamlIsland). Activer
+            // le processus associé si un chemin exe est disponible.
+            if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
+            {
+                ActivateAppByExecutablePath(button.ExecutablePath);
+                return;
+            }
+            FileLog.Write("taskbar", $"Clic tray registre-only non résolu : {button.Name}");
+            return;
+        }
 
         if (_nativeHidden)
         {

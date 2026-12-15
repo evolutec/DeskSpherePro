@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
+using DeskSphere.Core;
 using DeskSphere.Core.Taskbar;
 
 namespace DeskSphere.App.Taskbar;
@@ -16,11 +17,20 @@ namespace DeskSphere.App.Taskbar;
 /// éléments `SystemTray.*`. Le rect physique du bouton sert de source aux miniatures
 /// DWM de la barre DeskSphere ; l'activation se fait par pattern Invoke/Toggle.
 /// </summary>
-public sealed record TrayButtonInfo(string Name, string ClassName, PixelRect PhysicalRect, PixelRect SourceRectRelative, IntPtr SourceHandle);
+public sealed record TrayButtonInfo(string Name, string ClassName, PixelRect PhysicalRect, PixelRect SourceRectRelative, IntPtr SourceHandle, string? ExecutablePath = null, int? IsPromoted = null)
+{
+    /// <summary>L'icône vient uniquement du registre (pas de bouton UIA trouvé) : pas de capture DWM possible, clic par repli synthétique.</summary>
+    public bool IsRegistryOnly { get; init; }
+
+    /// <summary>PNG IconSnapshot registre, quand l'icône ne vient que du registre (sinon capture/PrintWindow dégradée).</summary>
+    public byte[]? IconSnapshot { get; init; }
+}
 
 /// <summary>Localisation et invocation des boutons tray natifs, par moniteur.</summary>
 public static class NativeTrayService
 {
+    private static readonly Lazy<RegistryTrayService> _registry = new(() => new RegistryTrayService());
+
     private sealed record LocatedButton(TrayButtonInfo Info, AutomationElement Element);
 
     /// <summary>Boutons tray visibles du moniteur (hors horloge et « afficher le bureau »).</summary>
@@ -28,6 +38,36 @@ public static class NativeTrayService
     {
         return QueryButtons(monitorPx, includeClock: false).Select(b => b.Info).ToList();
     }
+
+    /// <summary>Boutons tray du registre (complément à l'UIA pour les icônes de débordement non trouvées).</summary>
+    public static IReadOnlyList<TrayButtonInfo> GetRegistryButtons()
+    {
+        try
+        {
+            return _registry.Value.Enumerate()
+                .Select(i => new TrayButtonInfo(
+                    i.DisplayName,
+                    "SystemTray.RegistryOnly",
+                    default,
+                    default,
+                    IntPtr.Zero,
+                    i.ExecutablePath,
+                    i.IsPromoted)
+                {
+                    IsRegistryOnly = true,
+                    IconSnapshot = i.IconSnapshot
+                })
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Boutons registre tray échoués : {ex.Message}");
+            return new List<TrayButtonInfo>();
+        }
+    }
+
+    /// <summary>Vérifie si le registre contient des données de zone de notification.</summary>
+    public static bool HasRegistryTrayData() => _registry.Value.HasData();
 
     /// <summary>Active le bouton (Invoke, sinon Toggle). Retourne false si aucun pattern n'est disponible.</summary>
     public static bool Invoke(TrayButtonInfo button, PixelRect monitorPx)
@@ -67,6 +107,22 @@ public static class NativeTrayService
         foreach (var clock in clocks)
         {
             if (InvokeElement(clock.Element)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Recherche un bouton tray par son nom (pont XAML + overflow) et l'active.
+    /// Sert de repli pour les icônes registre-only dont on n'a pas de rect physique.</summary>
+    public static bool InvokeByName(string name, PixelRect monitorPx)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        var all = QueryButtons(monitorPx, includeClock: false);
+        foreach (var candidate in all)
+        {
+            if (string.Equals(candidate.Info.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                if (InvokeElement(candidate.Element)) return true;
+            }
         }
         return false;
     }
@@ -148,6 +204,52 @@ public static class NativeTrayService
             catch { /* élément disparu pendant l'énumération */ }
         }
 
+        // Enumeration de la zone de notification hors écran (débordement) :
+        // sur Windows 11, les icônes cachées/extra (Docker Desktop, pilotes graphiques,
+        // etc.) vivent dans la fenêtre TopLevelWindowForOverflowXamlIsland, pas dans le
+        // pont XAML visible. Les boutons y ont l'AutomationId « NotifyItemIcon ».
+        IntPtr overflowWindow = FindOverflowWindow(monitorPx);
+        if (overflowWindow != IntPtr.Zero)
+        {
+            try
+            {
+                var overflowRoot = AutomationElement.FromHandle(overflowWindow);
+                AutomationElementCollection overflowDescendants = overflowRoot.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                foreach (AutomationElement element in overflowDescendants)
+                {
+                    try
+                    {
+                        var current = element.Current;
+                        if (current.ControlType != ControlType.Button) continue;
+                        string className = current.ClassName ?? "";
+                        // Les icônes de débordement (Docker Desktop, pilotes graphiques, etc.)
+                        // ont l'AutomationId « NotifyItemIcon » dans la fenêtre
+                        // TopLevelWindowForOverflowXamlIsland. Le className est
+                        // SystemTray.NormalButton, on vérifie donc AutomationId.
+                        if (current.AutomationId != "NotifyItemIcon") continue;
+
+                        string name = current.Name ?? "";
+                        var bounds = current.BoundingRectangle;
+                        if (bounds.Width <= 0 || bounds.Height <= 0) continue;
+
+                        var physical = new PixelRect(
+                            (int)Math.Round(bounds.X),
+                            (int)Math.Round(bounds.Y),
+                            (int)Math.Round(bounds.X + bounds.Width),
+                            (int)Math.Round(bounds.Y + bounds.Height));
+                        var relative = new PixelRect(
+                            physical.Left - bridgeRect.Left,
+                            physical.Top - bridgeRect.Top,
+                            physical.Right - bridgeRect.Left,
+                            physical.Bottom - bridgeRect.Top);
+                        result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, overflowWindow), element));
+                    }
+                    catch { /* élément disparu pendant l'énumération */ }
+                }
+            }
+            catch { /* fenêtre overflow introuvable via UIA */ }
+        }
+
         result.Sort((a, b) =>
         {
             int byTop = a.Info.PhysicalRect.Top.CompareTo(b.Info.PhysicalRect.Top);
@@ -203,6 +305,31 @@ public static class NativeTrayService
             bridgeRect = new PixelRect(bridgeWinRect.Left, bridgeWinRect.Top, bridgeWinRect.Right, bridgeWinRect.Bottom);
         }
         return bridge;
+    }
+
+    /// <summary>Trouve la fenêtre de débordement de la zone de notification (Win11).</summary>
+    private static IntPtr FindOverflowWindow(PixelRect monitorPx)
+    {
+        IntPtr found = IntPtr.Zero;
+        long bestIntersection = -1;
+        EnumWindows((hwnd, _) =>
+        {
+            var cls = new StringBuilder(128);
+            GetClassName(hwnd, cls, cls.Capacity);
+            string className = cls.ToString();
+            // TopLevelWindowForOverflowXamlIsland est la fenêtre XAML hébergeant les
+            // icônes cachées de la zone de notification sur Windows 11.
+            if (!className.Contains("OverflowXamlIsland") && className != "NotifyIconOverflowWindow") return true;
+            if (!GetWindowRect(hwnd, out Rect rect)) return true;
+            long intersection = IntersectionArea(rect, monitorPx);
+            if (intersection > bestIntersection)
+            {
+                bestIntersection = intersection;
+                found = hwnd;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
     }
 
     private static long IntersectionArea(Rect rect, PixelRect monitor)

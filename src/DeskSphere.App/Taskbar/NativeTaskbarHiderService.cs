@@ -15,10 +15,16 @@ namespace DeskSphere.App.Taskbar;
 /// mods Windhawk « disable taskbar per monitor » et « taskbar auto-hide when
 /// maximized » (aucun code repris, licences GPL des mods respectées).
 /// Techniques utilisées, toutes réversibles et sans modification du registre :
-/// retrait de l'enregistrement AppBar natif (ABM_REMOVE), cloaking DWM
-/// (DWMWA_CLOAKED) et déplacement hors écran de Shell_TrayWnd /
-/// Shell_SecondaryTrayWnd ; la restauration fait l'inverse (position d'origine,
-/// ABM_NEW + ABM_SETPOS). Un sondage régulier ré-applique l'état (Explorer ou
+/// retrait de l'enregistrement AppBar natif (ABM_REMOVE), déplacement hors
+/// écran et ShowWindow(SW_HIDE) sur Shell_TrayWnd / Shell_SecondaryTrayWnd ;
+/// la restauration fait l'inverse (position d'origine, SW_SHOW,
+/// ABM_NEW + ABM_SETPOS). Le SW_HIDE est indispensable : le déplacement seul
+/// est écrasé en quelques dizaines de ms par l'animation d'auto-hide
+/// d'Explorer dès que le curseur touche le bord (mesuré en direct), alors
+/// qu'une fenêtre invisible n'est pas rendue quelle que soit sa rect et
+/// qu'Explorer ne la réaffiche pas lors du slide-in. (Le cloak DWM,
+/// DWMWA_CLOAKED, échoue cross-process sur Shell_TrayWnd : E_INVALIDARG.)
+/// Un sondage régulier ré-applique l'état (Explorer ou
 /// l'auto-hide natif peuvent réafficher la barre entre-temps) et sert au mode
 /// « cachée quand une fenêtre est maximisée ».
 /// </summary>
@@ -37,6 +43,9 @@ public sealed class NativeTaskbarHiderService : IDisposable
 
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
+
+    private const int SwHide = 0;
+    private const int SwShow = 5;
 
     private sealed class TrayState
     {
@@ -198,6 +207,10 @@ public sealed class NativeTaskbarHiderService : IDisposable
         {
             // Déjà masquée et toujours hors écran : rien à faire (sondage régulier).
             if (state.Hidden && IsMostlyOffMonitor(QueryRect(hwnd), state.Monitor)) return;
+            // Déjà masquée et invisible (SW_HIDE) : rien à faire, même si
+            // Explorer a re-glissé la rect à l'écran au survol du bord —
+            // une fenêtre invisible ne se rend pas quelle que soit sa rect.
+            if (state.Hidden && !IsWindowVisible(hwnd)) return;
             if (!state.HasOriginal) CaptureOriginal(state);
             if (!state.HasOriginal) return;
 
@@ -228,6 +241,13 @@ public sealed class NativeTaskbarHiderService : IDisposable
             }
             SetWindowPos(hwnd, IntPtr.Zero, newLeft, newTop, rect.Width, rect.Height, SwpNoZOrder | SwpNoActivate);
 
+            // SW_HIDE indispensable : le déplacement seul est écrasé en
+            // quelques dizaines de ms par l'animation d'auto-hide
+            // d'Explorer dès que le curseur touche le bord (mesuré en
+            // direct). Une fenêtre invisible n'est pas rendue quelle que
+            // soit sa rect, et Explorer ne la réaffiche pas lors du slide-in.
+            ShowWindow(hwnd, SwHide);
+
             state.Hidden = true;
             if (logIt)
                 FileLog.Write("taskbar", $"Barre native masquée (moniteur {monitor.Left},{monitor.Top} {monitor.Width}x{monitor.Height}, bord {state.OriginalEdge})");
@@ -246,6 +266,8 @@ public sealed class NativeTaskbarHiderService : IDisposable
             var rect = state.HasOriginal ? state.OriginalRect : QueryRect(hwnd);
             if (rect.Width > 0 && rect.Height > 0)
                 SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height, SwpNoZOrder | SwpNoActivate);
+
+            ShowWindow(hwnd, SwShow);
 
             int cloak = 0;
             DwmSetWindowAttribute(hwnd, DwmwaCloaked, ref cloak, Marshal.SizeOf<int>());
@@ -478,7 +500,10 @@ public sealed class NativeTaskbarHiderService : IDisposable
             string dir = Path.Combine(DeskPaths.Root, "Taskbar");
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, "restore-native-taskbar.ps1");
-            if (File.Exists(path)) return;
+            // Réécrire si le contenu embarqué a évolué (ex. SW_SHOW ajouté) :
+            // l'ancien garde-fou « existe déjà » figeait un script obsolète.
+            string? existing = File.Exists(path) ? File.ReadAllText(path) : null;
+            if (string.Equals(existing, RestoreScript, StringComparison.Ordinal)) return;
             File.WriteAllText(path, RestoreScript, new System.Text.UTF8Encoding(false));
             FileLog.Write("taskbar", $"Script de restauration barre native écrit : {path}");
         }
@@ -501,6 +526,7 @@ public static class NativeTaskbarRestore {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, uint a, ref int v, int n);
     [DllImport("shell32.dll")] static extern uint SHAppBarMessage(uint m, ref APPBARDATA d);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
     public static void Restore() {
         EnumWindows((h, l) => {
             var sb = new StringBuilder(256); GetClassName(h, sb, 256);
@@ -509,6 +535,7 @@ public static class NativeTaskbarRestore {
             var data = new APPBARDATA { CbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA)), HWnd = h };
             uint ok = SHAppBarMessage(5, ref data);
             if (ok != 0) SetWindowPos(h, IntPtr.Zero, data.Rc.Left, data.Rc.Top, data.Rc.Right-data.Rc.Left, data.Rc.Bottom-data.Rc.Top, 0x14);
+            ShowWindow(h, 5);
             int cloak = 0; DwmSetWindowAttribute(h, DWMWA_CLOAKED, ref cloak, 4);
             var d2 = new APPBARDATA { CbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA)), HWnd = h, UEdge = data.UEdge, Rc = data.Rc };
             SHAppBarMessage(0, ref d2); SHAppBarMessage(3, ref d2);
@@ -577,6 +604,9 @@ Write-Host "Barre des taches native restauree."
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
