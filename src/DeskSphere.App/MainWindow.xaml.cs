@@ -14,8 +14,10 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DeskSphere.App.Localization;
+using DeskSphere.App.Taskbar;
 using DeskSphere.Core;
 using DeskSphere.Core.Localization;
+using DeskSphere.Core.Taskbar;
 using DeskSphere.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
@@ -30,7 +32,27 @@ public partial class MainWindow : Window
     private readonly IconVisibilityService _iconVisibility;
     private readonly DesktopFolderService _folders;
     private readonly AutomationRunner _runner;
-    private readonly ITaskbarPinService _taskbarPinService;
+    private readonly TaskbarHost _taskbarHost;
+    /// <summary>Réglages de barre affichés dans l'onglet = ceux du profil SÉLECTIONNÉ dans la liste (édition).</summary>
+    private TaskbarSettings _taskbarSettings = TaskbarSettings.Default();
+    /// <summary>Slug du profil en cours d'édition dans l'onglet barre (null = globaux).</summary>
+    private string? _taskbarProfileSlug;
+    /// <summary>Réglages de barre du profil ACTIF, réellement appliqués à l'écran par l'hôte.</summary>
+    private TaskbarSettings _activeTaskbarSettings = TaskbarSettings.Default();
+    /// <summary>Slug du profil actif dont la barre est affichée (null = globaux) : détecte les bascules.</summary>
+    private string? _activeTaskbarSlug;
+    /// <summary>True une fois les réglages actifs réellement chargés (évite de cloner les défauts au démarrage).</summary>
+    private bool _activeTaskbarLoaded;
+    private bool _initializingTaskbarSettings;
+    private static readonly int[] TaskbarOpacityChoices = { 50, 70, 85, 100 };
+    // Épaisseurs proposées (DIP) : Fine / Normale / Épaisse — ordre = ComboBox XAML.
+    private static readonly double[] TaskbarThicknessChoices = { 36, 44, 56, 72, 88, 104 };
+    // Longueurs proposées (% de largeur écran) — ordre = ComboBox XAML.
+    private static readonly int[] TaskbarLengthChoices = { 50, 65, 75, 85, 100 };
+    private static readonly string[] TaskbarColorChoices =
+    {
+        "#232733", "#101828", "#1D4ED8", "#0E7490", "#6D28D9", "#7F1D1D", "#14532D", "#F8FAFC",
+    };
     private readonly SwitchOrchestrator _orchestrator;
     private readonly TrayAgent _tray;
     private TitleBarMoverService? _titleBarMover;
@@ -45,13 +67,11 @@ public partial class MainWindow : Window
     private DateTime _contCaptureSuppressUntil = DateTime.MinValue;
     private DateTime _contCaptureNextProbeUtc = DateTime.MinValue;
     private DateTime _lastIconCatalogScanUtc = DateTime.MinValue;
-    private bool _catalogPinsLoadQueued;
+    private bool _catalogLoadQueued;
     private bool _contCaptureAutoWarned;
     private bool _contCaptureIncompleteWarned;
     private bool _updatingIconVisibility;
     private readonly System.Collections.Generic.List<IconCatalogViewModel> _iconVMs = new();
-    private readonly System.Collections.Generic.List<TaskbarPinItemViewModel> _taskbarPinVMs = new();
-    private bool _updatingTaskbarPins;
     private readonly System.Collections.Generic.Dictionary<string, System.Windows.Media.ImageSource?> _iconImageCache =
         new(StringComparer.OrdinalIgnoreCase);
     private Guid? _lastSeenVdId;
@@ -122,11 +142,10 @@ public partial class MainWindow : Window
         _iconVisibility = di?.GetService<IconVisibilityService>() ?? new IconVisibilityService();
         _folders = di?.GetService<DesktopFolderService>() ?? new DesktopFolderService();
         _runner = di?.GetService<AutomationRunner>() ?? new AutomationRunner(_store);
-        _taskbarPinService = di?.GetService<ITaskbarPinService>() ?? new TaskbarPinService();
         LoadAvailableWallpapers();
         WallpaperCatalog.ItemsSource = AvailableWallpapers;
         var appHandle = new WindowInteropHelper(this).EnsureHandle();
-        _orchestrator = new SwitchOrchestrator(_store, _virtualDesktops, _runner, _taskbarPinService, appHandle);
+        _orchestrator = new SwitchOrchestrator(_store, _virtualDesktops, _runner, appHandle);
         _runner.Orchestrator = _orchestrator;
 
         _tray = new TrayAgent(
@@ -147,6 +166,30 @@ public partial class MainWindow : Window
                 App.ForceExit = true;
                 Application.Current.Shutdown();
             }));
+
+        // Barre des tâches custom (phases 2-3) : opt-in, réglages persistés en JSON.
+        // Dispose à la fermeture de la fenêtre principale (restaure la zone de travail).
+        // Le second callback persiste les épinglages modifiés depuis la barre elle-même
+        // (menus contextuels), en différé pour ne pas reconstruire la barre pendant son clic.
+        // Chaque profil a SA barre (comme ses icônes et son fond d'écran) :
+        // l'actif est appliqué à l'écran ; l'édité (onglet) suit la sélection
+        // dans la liste — configurer un profil non actif range ses réglages
+        // dans SON fichier et les applique à son activation.
+        _activeTaskbarSettings = LoadTaskbarSettingsForProfile(ActiveProfileSlug());
+        _activeTaskbarSlug = _activeTaskbarSettings.ProfileSlug;
+        _activeTaskbarLoaded = true;
+        _taskbarSettings = _activeTaskbarSettings;
+        _taskbarProfileSlug = _activeTaskbarSlug;
+        _taskbarHost = new TaskbarHost(() =>
+        {
+            Show();
+            WindowState = WindowState.Normal;
+            Activate();
+            Topmost = true; Topmost = false;
+        }, () => Dispatcher.BeginInvoke(new Action(PersistActiveTaskbarSettings)), _virtualDesktops);
+        InitTaskbarSettingsUi();
+        _taskbarHost.Apply(_activeTaskbarSettings);
+        Closed += (_, _) => _taskbarHost.Dispose();
 
         // Synchro bidirectionnelle type WorkTop : si l'utilisateur change de bureau
         // virtuel Windows (Ctrl+Win+Flèches — raccourci système non interceptable),
@@ -297,6 +340,7 @@ public partial class MainWindow : Window
             WallpaperPathBox.Text = ""; DesktopFolderBox.Text = "";
             VirtualDesktopInfo.Text = "";
             RefreshWallpaperBadge();
+            SyncEditedTaskbarProfile();
             return;
         }
         ProfileNameBox.Text = _selected.Name;
@@ -305,26 +349,26 @@ public partial class MainWindow : Window
         DesktopFolderBox.Text = _selected.DesktopFolderPath ?? DeskPaths.DesktopFolderForSlug(_selected.Slug);
         _loadedVdGuid = _selected?.VirtualDesktopGuid;
         RefreshVirtualDesktopInfo();
-        QueueCatalogAndPinsLoad();
+        QueueCatalogLoad();
         RefreshWallpaperBadge();
+        // L'onglet barre édite le profil sélectionné : charger SON fichier.
+        SyncEditedTaskbarProfile();
     }
 
     /// <summary>
-    /// Recharge catalogue d'icônes + épinglages barre des tâches en différé (Background),
-    /// en fusionnant les demandes rapprochées : cliquer vite dans la sidebar ne relance
-    /// pas N chargements synchrones qui bloquent le thread UI.
+    /// Recharge le catalogue d'icônes en différé (Background), en fusionnant les
+    /// demandes rapprochées : cliquer vite dans la sidebar ne relance pas N
+    /// chargements synchrones qui bloquent le thread UI.
     /// </summary>
-    private void QueueCatalogAndPinsLoad()
+    private void QueueCatalogLoad()
     {
-        if (_catalogPinsLoadQueued) return;
-        _catalogPinsLoadQueued = true;
+        if (_catalogLoadQueued) return;
+        _catalogLoadQueued = true;
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            _catalogPinsLoadQueued = false;
+            _catalogLoadQueued = false;
             try { LoadIconCatalog(); }
             catch (Exception ex) { FileLog.Write("icons", $"Chargement différé du catalogue échoué : {ex.Message}"); }
-            try { LoadTaskbarPins(); }
-            catch (Exception ex) { FileLog.Write("taskbarpins", $"Chargement différé des épinglages échoué : {ex.Message}"); }
         }), DispatcherPriority.Background);
     }
 
@@ -402,7 +446,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Supprime définitivement un profil : retire le bureau virtuel Windows lié (familles
-    /// 22621+), supprime l'enregistrement en base (réglages, layouts d'icônes, épinglages),
+    /// 22621+), supprime l'enregistrement en base (réglages, layouts d'icônes),
     /// les dossiers physiques du slug (Desktops\ et HiddenIcons\) et le fond d'écran possédé
     /// devenu inutilisé. Retourne true si un bureau virtuel lié existait mais n'a pas pu
     /// être retiré de Windows (l'utilisateur est alors prévenu par le statut).
@@ -447,6 +491,24 @@ public partial class MainWindow : Window
             catch (Exception ex)
             {
                 FileLog.Write("profile", $"Échec suppression dossier {dir} : {ex.Message}");
+            }
+        }
+
+        // 3bis) Réglages de barre du profil : supprimer son fichier dédié.
+        if (!string.IsNullOrWhiteSpace(slug))
+        {
+            try
+            {
+                string settingsPath = TaskbarSettingsStore.GetPathForProfile(slug);
+                if (File.Exists(settingsPath))
+                {
+                    File.Delete(settingsPath);
+                    FileLog.Write("profile", $"Réglages de barre du profil supprimés : {settingsPath}");
+                }
+            }
+            catch (Exception ex)
+            {
+                FileLog.Write("profile", $"Échec suppression réglages de barre {slug} : {ex.Message}");
             }
         }
 
@@ -537,6 +599,34 @@ public partial class MainWindow : Window
                 _selected.DesktopFolderPath = newComputed;
             DesktopFolderBox.Text = _selected.DesktopFolderPath ?? newComputed;
             _selected.Slug = newSlug;
+
+            // La barre du profil suit le slug : déplacer son fichier de réglages
+            // et réaligner l'objet chargé s'il s'agit du profil actif.
+            try
+            {
+                string oldPath = TaskbarSettingsStore.GetPathForProfile(oldSlug);
+                string newPath = TaskbarSettingsStore.GetPathForProfile(newSlug);
+                if (File.Exists(oldPath))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(newPath)!);
+                    File.Move(oldPath, newPath, overwrite: true);
+                }
+                if (string.Equals(_taskbarSettings.ProfileSlug, oldSlug, StringComparison.Ordinal))
+                {
+                    _taskbarSettings.ProfileSlug = newSlug;
+                    TaskbarSettingsStore.Save(_taskbarSettings);
+                }
+                if (string.Equals(_taskbarProfileSlug, oldSlug, StringComparison.Ordinal))
+                    _taskbarProfileSlug = newSlug;
+                if (string.Equals(_activeTaskbarSettings.ProfileSlug, oldSlug, StringComparison.Ordinal))
+                    _activeTaskbarSettings.ProfileSlug = newSlug;
+                if (string.Equals(_activeTaskbarSlug, oldSlug, StringComparison.Ordinal))
+                    _activeTaskbarSlug = newSlug;
+            }
+            catch (Exception ex)
+            {
+                FileLog.Write("profile", $"Déplacement des réglages de barre {oldSlug} -> {newSlug} échoué : {ex.Message}");
+            }
         }
 
         _selected.Name = newName;
@@ -645,8 +735,10 @@ public partial class MainWindow : Window
         if (!saved) return;
         bool ok = _orchestrator.SwitchTo(_selected);
         FileLog.Write("switch", $"SwitchTo « {_selected.Name} » : {(ok ? "OK" : "ÉCHEC")}");
+        // Barre du profil devenu actif : appliquer immédiatement (le polling 200 ms
+        // suit aussi, pour les bascules hors de cette fenêtre).
+        if (ok) SyncTaskbarProfile();
         LoadIconCatalog();
-        LoadTaskbarPins();
         SetStatus(ok ? Loc.Format("Status_ProfileAppliedFormat", _selected.Name) : Loc.Format("Status_ProfileApplyFailedFormat", _selected.Name));
         RefreshState();
     }
@@ -994,6 +1086,8 @@ public partial class MainWindow : Window
     {
         try
         {
+            // La barre suit le profil actif (avant les retours précoces VD).
+            SyncTaskbarProfile();
             if (!_virtualDesktops.TryGetCurrentDesktopId(out Guid current)) return false;
             if (!force && _lastSeenVdId == current) return false;
             _lastSeenVdId = current;
@@ -1051,7 +1145,508 @@ public partial class MainWindow : Window
     private void MainTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (IconsTabItem?.IsSelected == true) LoadIconCatalog();
-        if (TaskbarPinsTabItem?.IsSelected == true) LoadTaskbarPins();
+    }
+
+    // ---------- Barre des tâches custom (phase 2) ----------
+
+    private void InitTaskbarSettingsUi()
+    {
+        _initializingTaskbarSettings = true;
+        try
+        {
+            TaskbarEnabledCheck.IsChecked = _taskbarSettings.Enabled;
+            TaskbarAutoHideCheck.IsChecked = _taskbarSettings.AutoHide;
+            // Ordre des ComboBoxItem (XAML) = ordre des enums Core (Bottom/Top/Left/Right, Win11/Dock/Pill/Classic).
+            TaskbarPositionCombo.SelectedIndex = (int)_taskbarSettings.Position;
+            TaskbarShapeCombo.SelectedIndex = (int)_taskbarSettings.Shape;
+            TaskbarOpacityCombo.SelectedIndex = NearestOpacityIndex(_taskbarSettings.OpacityPercent);
+            // Phase 4 : alignement (Left/Center = ordre enum), épaisseur, multi-écrans, boutons système.
+            TaskbarAlignmentCombo.SelectedIndex = (int)_taskbarSettings.Alignment;
+            TaskbarThicknessCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.ThicknessDip);
+            if (TaskbarHeightCombo is not null)
+                TaskbarHeightCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.EffectiveHeightDip);
+            TaskbarShowOnAllMonitorsCheck.IsChecked = _taskbarSettings.ShowOnAllMonitors;
+            TaskbarShowWindowsButtonCheck.IsChecked = _taskbarSettings.ShowWindowsButton;
+            TaskbarShowStartButtonCheck.IsChecked = _taskbarSettings.ShowStartButton;
+            TaskbarShowTaskViewCheck.IsChecked = _taskbarSettings.ShowTaskViewButton;
+            TaskbarLengthCombo.SelectedIndex = NearestLengthIndex(_taskbarSettings.LengthPercent);
+            TaskbarNativeCombo.SelectedIndex = (int)_taskbarSettings.NativeTaskbar;
+            BuildTaskbarColorButtons();
+            RefreshTaskbarPinnedList();
+            UpdateTaskbarProfileNote();
+        }
+        finally { _initializingTaskbarSettings = false; }
+    }
+
+    private void BuildTaskbarColorButtons()
+    {
+        TaskbarColorPanel.Children.Clear();
+        foreach (string hex in TaskbarColorChoices)
+        {
+            var button = new Button
+            {
+                Width = 30,
+                Height = 30,
+                Margin = new Thickness(4),
+                Tag = hex,
+                ToolTip = hex,
+                BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
+            };
+            try { button.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
+            catch { button.Background = new SolidColorBrush(Colors.Gray); }
+            button.Click += TaskbarColor_Click;
+            TaskbarColorPanel.Children.Add(button);
+        }
+        RefreshTaskbarColorButtons();
+    }
+
+    private void RefreshTaskbarColorButtons()
+    {
+        foreach (Button button in TaskbarColorPanel.Children.OfType<Button>())
+        {
+            bool selected = string.Equals(button.Tag as string, _taskbarSettings.ColorHex, StringComparison.OrdinalIgnoreCase);
+            button.BorderThickness = new Thickness(selected ? 3 : 1);
+            button.BorderBrush = selected
+                ? new SolidColorBrush(Colors.White)
+                : new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
+        }
+    }
+
+    /// <summary>Slug du profil ACTIF (meta activeProfileId), ou null si aucun profil actif.</summary>
+    private string? ActiveProfileSlug()
+    {
+        string? id = ActiveProfileId();
+        if (id is null) return null;
+        return _store.GetProfile(id)?.Slug;
+    }
+
+    /// <summary>
+    /// Charge les réglages de barre d'un profil (settings-{slug}.json). À la
+    /// première activation (fichier absent), on clone les réglages GLOBAUX
+    /// comme point de départ : le profil hérite de la barre courante puis
+    /// diverge ensuite librement — même logique que le fond d'écran par profil.
+    /// </summary>
+    private TaskbarSettings LoadTaskbarSettingsForProfile(string? slug)
+    {
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            var global = TaskbarSettingsStore.Load();
+            global.ProfileSlug = null;
+            return global;
+        }
+
+        string path = TaskbarSettingsStore.GetPathForProfile(slug);
+        if (File.Exists(path))
+        {
+            var own = TaskbarSettingsStore.Load(path);
+            own.ProfileSlug = slug;
+            return own;
+        }
+
+        // Première association : copie profonde (aller-retour JSON) de la barre
+        // ACTUELLE (profil actif, sinon les globaux) comme point de départ —
+        // le profil diverge ensuite librement dans son propre fichier.
+        TaskbarSettings clone;
+        // Au démarrage (actif pas encore chargé), _activeTaskbarSettings vaut les
+        // défauts : on clone alors les réglages GLOBAUX, jamais ces défauts.
+        var source = _activeTaskbarLoaded ? _activeTaskbarSettings : null;
+        if (source is not null)
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "desksphere-taskbar-clone-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                TaskbarSettingsStore.Save(source, tmp);
+                clone = TaskbarSettingsStore.Load(tmp);
+            }
+            catch
+            {
+                clone = TaskbarSettingsStore.Load();
+            }
+            finally
+            {
+                try { File.Delete(tmp); } catch { /* temporaire */ }
+            }
+        }
+        else
+        {
+            clone = TaskbarSettingsStore.Load();
+        }
+        clone.ProfileSlug = slug;
+        clone.IconPlacements ??= new List<IconPlacement>();
+        try { TaskbarSettingsStore.Save(clone); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Clonage des réglages de barre pour {slug} non persisté : {ex.Message}"); }
+        FileLog.Write("taskbar", $"Barre du profil {slug} initialisée depuis la barre actuelle");
+        return clone;
+    }
+
+    /// <summary>True si le profil édité dans l'onglet EST le profil actif (ses réglages s'appliquent en direct).</summary>
+    private bool IsEditingActiveProfile() =>
+        string.Equals(_taskbarProfileSlug, _activeTaskbarSlug, StringComparison.Ordinal);
+
+    /// <summary>
+    /// L'onglet barre édite le profil SÉLECTIONNÉ dans la liste (comme icônes et
+    /// fond d'écran) : chaque sélection recharge SON fichier settings-{slug}.json.
+    /// Si le profil sélectionné est l'actif, l'objet édité EST l'objet appliqué.
+    /// </summary>
+    private void SyncEditedTaskbarProfile()
+    {
+        if (TaskbarProfileNote is null) return;
+        string? slug = _selected?.Slug;
+        if (string.Equals(slug, _taskbarProfileSlug, StringComparison.Ordinal)) return;
+
+        // L'édité courant est déjà persisté à chaque modification (PersistTaskbarSettings).
+        _taskbarProfileSlug = slug;
+        _taskbarSettings = string.Equals(slug, _activeTaskbarSlug, StringComparison.Ordinal)
+            ? _activeTaskbarSettings
+            : LoadTaskbarSettingsForProfile(slug);
+        InitTaskbarSettingsUi();
+        FileLog.Write("taskbar", $"Édition barre des tâches : profil {slug ?? "(global)"} chargé");
+    }
+
+    /// <summary>
+    /// Suit le profil ACTIF : à chaque bascule, charger/appliquer settings-{slug}.json
+    /// du nouveau profil (profil sans barre, dock rose, 2 docks… chacun le sien).
+    /// Appelé au tick de synchro VD (200 ms) et juste après un Basculer — couvre
+    /// les bascules app, tray et Ctrl+Win+Flèches, qui écrivent meta activeProfileId.
+    /// L'édition (profil sélectionné) n'est rechargée que si elle devient l'actif.
+    /// </summary>
+    private void SyncTaskbarProfile()
+    {
+        string? slug = ActiveProfileSlug();
+        if (string.Equals(slug, _activeTaskbarSlug, StringComparison.Ordinal)) return;
+
+        // Ne pas ressusciter le fichier d'un profil supprimé entre-temps.
+        bool outgoingExists = _activeTaskbarSettings.ProfileSlug is null
+            || _store.GetProfile(_activeTaskbarSettings.ProfileSlug) is not null;
+        if (outgoingExists)
+        {
+            try { TaskbarSettingsStore.Save(_activeTaskbarSettings); }
+            catch (Exception ex) { FileLog.Write("taskbar", $"Sauvegarde du profil sortant échouée : {ex.Message}"); }
+        }
+
+        _activeTaskbarSlug = slug;
+        _activeTaskbarSettings = LoadTaskbarSettingsForProfile(slug);
+        _activeTaskbarLoaded = true;
+        _taskbarHost.Apply(_activeTaskbarSettings);
+        if (IsEditingActiveProfile())
+        {
+            _taskbarSettings = _activeTaskbarSettings;
+            InitTaskbarSettingsUi();
+        }
+        else
+        {
+            UpdateTaskbarProfileNote();
+        }
+        FileLog.Write("taskbar", $"Barre des tâches du profil {slug ?? "(global)"} chargée");
+    }
+
+    /// <summary>Note de l'onglet barre : profil édité (sélectionné) et profil actif réellement affiché.</summary>
+    private void UpdateTaskbarProfileNote()
+    {
+        if (TaskbarProfileNote is null) return;
+        string editedLabel = _taskbarProfileSlug is { } slug && _store.GetProfile(slug) is { } p
+            ? p.Name
+            : Loc.Get("Taskbar_ProfileGlobal");
+        string text = Loc.Format("Taskbar_ProfileNoteFormat", editedLabel);
+        if (!IsEditingActiveProfile())
+        {
+            string activeLabel = _activeTaskbarSlug is { } activeSlug && _store.GetProfile(activeSlug) is { } active
+                ? active.Name
+                : Loc.Get("Taskbar_ProfileGlobal");
+            text += " " + Loc.Format("Taskbar_ProfileActiveFormat", activeLabel);
+        }
+        TaskbarProfileNote.Text = text;
+    }
+
+    /// <summary>Persiste l'édition courante dans SON fichier profil ; applique en direct seulement si c'est le profil actif.</summary>
+    private void PersistTaskbarSettings()
+    {
+        try { TaskbarSettingsStore.Save(_taskbarSettings); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Réglages barre des tâches non persistés : {ex.Message}"); }
+        RefreshTaskbarColorButtons();
+        RefreshTaskbarPinnedList();
+        if (IsEditingActiveProfile())
+        {
+            _activeTaskbarSettings = _taskbarSettings;
+            _taskbarHost.Apply(_taskbarSettings);
+        }
+    }
+
+    /// <summary>
+    /// Persiste les changements venus de la barre elle-même (épinglages, ordre,
+    /// placements libres) : ils concernent toujours le profil ACTIF, jamais
+    /// celui en cours d'édition s'il est différent.
+    /// </summary>
+    private void PersistActiveTaskbarSettings()
+    {
+        try { TaskbarSettingsStore.Save(_activeTaskbarSettings); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Réglages barre active non persistés : {ex.Message}"); }
+        if (IsEditingActiveProfile())
+        {
+            _taskbarSettings = _activeTaskbarSettings;
+            RefreshTaskbarColorButtons();
+            RefreshTaskbarPinnedList();
+        }
+    }
+
+    private static int NearestOpacityIndex(int percent)
+    {
+        int best = 0;
+        int bestDiff = int.MaxValue;
+        for (int i = 0; i < TaskbarOpacityChoices.Length; i++)
+        {
+            int diff = Math.Abs(TaskbarOpacityChoices[i] - percent);
+            if (diff < bestDiff) { bestDiff = diff; best = i; }
+        }
+        return best;
+    }
+
+    private void TaskbarEnabledCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializingTaskbarSettings) return;
+        _taskbarSettings.Enabled = TaskbarEnabledCheck.IsChecked == true;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarPositionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarPositionCombo.SelectedIndex < 0) return;
+        _taskbarSettings.Position = (TaskbarPosition)TaskbarPositionCombo.SelectedIndex;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarShapeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarShapeCombo.SelectedIndex < 0) return;
+        _taskbarSettings.Shape = (TaskbarShape)TaskbarShapeCombo.SelectedIndex;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarOpacityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarOpacityCombo.SelectedIndex < 0) return;
+        _taskbarSettings.OpacityPercent = TaskbarOpacityChoices[TaskbarOpacityCombo.SelectedIndex];
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string hex })
+        {
+            _taskbarSettings.ColorHex = hex;
+            PersistTaskbarSettings();
+        }
+    }
+
+    private void TaskbarAutoHideCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializingTaskbarSettings) return;
+        _taskbarSettings.AutoHide = TaskbarAutoHideCheck.IsChecked == true;
+        PersistTaskbarSettings();
+    }
+
+    private static int NearestThicknessIndex(double dip)
+    {
+        int best = 1;
+        double bestDiff = double.MaxValue;
+        for (int i = 0; i < TaskbarThicknessChoices.Length; i++)
+        {
+            double diff = Math.Abs(TaskbarThicknessChoices[i] - dip);
+            if (diff < bestDiff) { bestDiff = diff; best = i; }
+        }
+        return best;
+    }
+
+    private static int NearestLengthIndex(int lengthPercent)
+    {
+        int best = 4;
+        int bestDiff = int.MaxValue;
+        for (int i = 0; i < TaskbarLengthChoices.Length; i++)
+        {
+            int diff = Math.Abs(TaskbarLengthChoices[i] - lengthPercent);
+            if (diff < bestDiff) { bestDiff = diff; best = i; }
+        }
+        return best;
+    }
+
+    private void TaskbarAlignmentCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarAlignmentCombo.SelectedIndex < 0) return;
+        _taskbarSettings.Alignment = (TaskbarAlignment)TaskbarAlignmentCombo.SelectedIndex;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarThicknessCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarThicknessCombo.SelectedIndex < 0) return;
+        // Épaisseur = taille des icônes. Ne change PAS la hauteur sur l'écran
+        // (réglée séparément ci-dessous) : les icônes sont bornées par HeightDip.
+        _taskbarSettings.ThicknessDip = TaskbarThicknessChoices[TaskbarThicknessCombo.SelectedIndex];
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarHeightCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarHeightCombo.SelectedIndex < 0) return;
+        // Hauteur occupée sur l'écran (fenêtre + zone de travail réservée).
+        _taskbarSettings.HeightDip = TaskbarThicknessChoices[TaskbarHeightCombo.SelectedIndex];
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarShowOnAllMonitorsCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializingTaskbarSettings) return;
+        _taskbarSettings.ShowOnAllMonitors = TaskbarShowOnAllMonitorsCheck.IsChecked == true;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarShowWindowsButtonCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializingTaskbarSettings) return;
+        _taskbarSettings.ShowWindowsButton = TaskbarShowWindowsButtonCheck.IsChecked == true;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarShowStartButtonCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializingTaskbarSettings) return;
+        _taskbarSettings.ShowStartButton = TaskbarShowStartButtonCheck.IsChecked == true;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarShowTaskViewCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializingTaskbarSettings) return;
+        _taskbarSettings.ShowTaskViewButton = TaskbarShowTaskViewCheck.IsChecked == true;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarNativeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarNativeCombo.SelectedIndex < 0) return;
+        _taskbarSettings.NativeTaskbar = (NativeTaskbarVisibility)TaskbarNativeCombo.SelectedIndex;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarLengthCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingTaskbarSettings || TaskbarLengthCombo.SelectedIndex < 0) return;
+        _taskbarSettings.LengthPercent = TaskbarLengthChoices[TaskbarLengthCombo.SelectedIndex];
+        PersistTaskbarSettings();
+    }
+
+    private void RefreshTaskbarPinnedList()
+    {
+        if (TaskbarPinnedPanel is null) return;
+        _taskbarSettings.PinnedApps ??= new List<PinnedTaskbarApp>();
+        TaskbarPinnedPanel.Children.Clear();
+
+        if (_taskbarSettings.PinnedApps.Count == 0)
+        {
+            TaskbarPinnedPanel.Children.Add(new TextBlock
+            {
+                Text = Loc.Get("Taskbar_NoPinned"),
+                Foreground = (Brush)TryFindResource("DsMuted"),
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 8),
+            });
+            return;
+        }
+
+        foreach (var pin in _taskbarSettings.PinnedApps)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+
+            var iconSource = RunningWindowTracker.GetIcon(pin.EffectiveTargetPath) ??
+                             RunningWindowTracker.GetIcon(pin.Path);
+            if (iconSource is not null)
+            {
+                row.Children.Add(new Image
+                {
+                    Source = iconSource,
+                    Width = 24,
+                    Height = 24,
+                    Stretch = Stretch.Uniform,
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+
+            row.Children.Add(new TextBlock
+            {
+                Text = pin.DisplayName,
+                Foreground = (Brush)TryFindResource("DsForeground"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0),
+                ToolTip = pin.Path,
+            });
+
+            var removeButton = new Button
+            {
+                Content = "✕",
+                Tag = pin,
+                ToolTip = Loc.Get("Taskbar_RemovePinned"),
+                Padding = new Thickness(6, 0, 6, 0),
+                MinWidth = 26,
+                MinHeight = 26,
+            };
+            removeButton.Click += RemoveTaskbarPinned_Click;
+            row.Children.Add(removeButton);
+            TaskbarPinnedPanel.Children.Add(row);
+        }
+    }
+
+    private void AddTaskbarPinned_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = Loc.Get("Taskbar_AddPinned"),
+            Filter = "Applications et raccourcis (*.exe;*.lnk)|*.exe;*.lnk|Tous les fichiers (*.*)|*.*",
+            Multiselect = false,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        string chosenPath = dialog.FileName;
+        string? targetPath = null;
+        if (string.Equals(Path.GetExtension(chosenPath), ".lnk", StringComparison.OrdinalIgnoreCase) &&
+            ShortcutResolver.TryResolve(chosenPath, out string resolved, out _, out _) &&
+            !string.IsNullOrWhiteSpace(resolved) &&
+            !string.Equals(resolved, chosenPath, StringComparison.OrdinalIgnoreCase))
+        {
+            targetPath = resolved;
+        }
+
+        string normalizedChosen = RunningWindowTracker.NormalizePath(chosenPath);
+        string normalizedTarget = RunningWindowTracker.NormalizePath(targetPath ?? chosenPath);
+        bool alreadyPinned = _taskbarSettings.PinnedApps.Any(p =>
+            string.Equals(RunningWindowTracker.NormalizePath(p.Path), normalizedChosen, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(RunningWindowTracker.NormalizePath(p.EffectiveTargetPath), normalizedTarget, StringComparison.OrdinalIgnoreCase));
+        if (alreadyPinned)
+        {
+            TaskbarPinnedStatus.Text = Loc.Get("Taskbar_AlreadyPinned");
+            return;
+        }
+
+        string displayName = Path.GetFileNameWithoutExtension(chosenPath);
+        _taskbarSettings.PinnedApps.Add(new PinnedTaskbarApp
+        {
+            Path = chosenPath,
+            TargetPath = targetPath,
+            DisplayName = displayName,
+        });
+        PersistTaskbarSettings();
+        TaskbarPinnedStatus.Text = Loc.Format("Taskbar_PinnedAddedFormat", displayName);
+    }
+
+    private void RemoveTaskbarPinned_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: PinnedTaskbarApp pin })
+        {
+            _taskbarSettings.PinnedApps.Remove(pin);
+            PersistTaskbarSettings();
+            TaskbarPinnedStatus.Text = Loc.Format("Taskbar_UnpinnedFormat", pin.DisplayName);
+        }
     }
 
     /// <summary>Resynchronise l'objet sélectionné (onglet Profil) après un changement de lien VD externe à lui.</summary>
@@ -1101,15 +1696,6 @@ public partial class MainWindow : Window
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr ShellGetFileInfo(string? path, uint attributes, out ShellFileInfo info, uint size, uint flags);
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHGetFileInfo")]
-    private static extern IntPtr ShellGetFileInfoPidl(IntPtr pidl, uint attributes, out ShellFileInfo info, uint size, uint flags);
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern int SHParseDisplayName(string name, IntPtr bindContext, out IntPtr pidl, uint flags, out IntPtr eaten);
-
-    [DllImport("shell32.dll")]
-    private static extern void ILFree(IntPtr pidl);
-
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr handle);
 
@@ -1154,40 +1740,6 @@ public partial class MainWindow : Window
         bi.EndInit();
         bi.Freeze();
         return bi;
-    }
-
-    /// <summary>
-    /// Vraie icône d'une application UWP/Store via shell:AppsFolder (PIDL + SHGFI_PIDL).
-    /// Nécessaire pour les épinglages AUMID : leur .lnk est un stub sans cible ni
-    /// IconLocation — ExtractAssociatedIcon y ramène parfois un glyphe dégénéré
-    /// (cas réel : « ChatGPT Classic » affichait une minuscule flèche, quand Copilot,
-    /// même stub, rendait la bonne icône) ou rien du tout pour la forme AUMID pure.
-    /// </summary>
-    private System.Windows.Media.ImageSource? ExtractAppsFolderIconImage(string aumid)
-    {
-        string cacheKey = @"shell:AppsFolder\" + aumid;
-        if (_iconImageCache.TryGetValue(cacheKey, out var cached)) return cached;
-
-        System.Windows.Media.ImageSource? result = null;
-        IntPtr pidl = IntPtr.Zero;
-        try
-        {
-            if (SHParseDisplayName(cacheKey, IntPtr.Zero, out pidl, 0, out _) == 0 && pidl != IntPtr.Zero)
-            {
-                // SHGFI_ICON (0x100) | SHGFI_PIDL (0x8) ; pas de LARGEICON = taille système par défaut.
-                if (ShellGetFileInfoPidl(pidl, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100 | 0x8) != IntPtr.Zero
-                    && info.Icon != IntPtr.Zero)
-                {
-                    try { result = IconToImageSource(global::System.Drawing.Icon.FromHandle(info.Icon)); }
-                    finally { DestroyIcon(info.Icon); }
-                }
-            }
-        }
-        catch { result = null; }
-        finally { if (pidl != IntPtr.Zero) ILFree(pidl); }
-
-        _iconImageCache[cacheKey] = result;
-        return result;
     }
 
     private void LoadIconCatalog()
@@ -1282,434 +1834,6 @@ public partial class MainWindow : Window
             try { vm.Visible = !visibility.TryGetValue(vm.ItemKey, out bool saved) || saved; }
             finally { _updatingIconVisibility = false; }
             IconCatalogStatus.Text = Loc.Format("Icons_IncompleteFormat", ex.Message);
-        }
-    }
-
-    // ---------- Barre des tâches : épinglages par profil (Freenitial/Pin-Taskbar) ----------
-
-    /// <summary>Dossier des raccourcis épinglés à la barre des tâches Windows de l'utilisateur courant.</summary>
-    private static string UserPinnedTaskBarFolder() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-
-    /// <summary>Un épinglage est identifié par son chemin, avec repli sur le nom de fichier (même cible, chemins différents).</summary>
-    private static bool ContainsTaskbarPin(IEnumerable<string> pins, string path)
-    {
-        string? file = Path.GetFileName(path);
-        foreach (string p in pins)
-        {
-            if (string.Equals(p, path, StringComparison.OrdinalIgnoreCase)) return true;
-            if (!string.IsNullOrWhiteSpace(file) &&
-                string.Equals(Path.GetFileName(p), file, StringComparison.OrdinalIgnoreCase)) return true;
-        }
-        return false;
-    }
-
-    private static void RemoveTaskbarPin(List<string> pins, string path)
-    {
-        string? file = Path.GetFileName(path);
-        pins.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase) ||
-            (!string.IsNullOrWhiteSpace(file) &&
-             string.Equals(Path.GetFileName(p), file, StringComparison.OrdinalIgnoreCase)));
-    }
-
-    /// <summary>
-    /// (Re)charge la liste des candidates : raccourcis actuellement épinglés sous Windows
-    /// (User Pinned\TaskBar, blob Taskband AUMID) + épinglages enregistrés dans TOUS les
-    /// profils (un élément épinglé chez un profil est proposé, décoché, aux autres).
-    /// Coché = l'élément fait partie des épinglages du profil sélectionné.
-    /// </summary>
-    private void LoadTaskbarPins()
-    {
-        foreach (var vm in _taskbarPinVMs) vm.PropertyChanged -= TaskbarPinVm_PropertyChanged;
-        _taskbarPinVMs.Clear();
-        TaskbarPinList.Items.Clear();
-
-        if (_selected is null)
-        {
-            TaskbarPinProfileInfo.Text = "";
-            TaskbarPinStatus.Text = Loc.Get("Status_SelectProfile");
-            RefreshTaskbarPreview();
-            return;
-        }
-
-        var profile = _store.GetProfile(_selected.Id) ?? _selected;
-        var activeProfile = ActiveProfileId() is { } activeId ? _store.GetProfile(activeId) : null;
-        TaskbarPinProfileInfo.Text = Loc.Format("TaskbarPins_ProfileInfoFormat", profile.Name,
-            activeProfile?.Name ?? Loc.Get("Common_None"));
-
-        string pinnedDir = UserPinnedTaskBarFolder();
-        var candidates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // Noms réellement épinglés sous Windows EN CE MOMENT (pour CanRemove, indépendamment
-        // de la source stable affichée/stockée).
-        var windowsPinnedFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            if (Directory.Exists(pinnedDir))
-                foreach (string file in Directory.GetFiles(pinnedDir, "*.lnk"))
-                {
-                    windowsPinnedFileNames.Add(Path.GetFileName(file));
-                    // Source stable (menu Démarrer ou copie possédée) : le .lnk de User Pinned
-                    // est VOLATILE — un unpin le supprime, le pin suivant échouait alors en
-                    // « Not found » / « No items could be resolved ».
-                    string stable = TaskbarPinPathResolver.ResolveStableSource(file);
-                    candidates[stable] = stable;
-                }
-        }
-        catch (Exception ex) { FileLog.Write("taskbarpins", $"Lecture des épinglages Windows échouée : {ex.Message}"); }
-
-        // Épinglages du blob Taskband SANS .lnk (applications UWP/Store épinglées par AUMID :
-        // Netflix, Microsoft Store, ChatGPT…) — invisibles depuis le seul dossier User Pinned.
-        // Ils sont représentés par « shell:AppsFolder\<AUMID> », que Pin-Taskbar sait épingler/désépingler.
-        var displayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var appsFolderNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // Correspondances AppId <-> forme .lnk issues du blob : un même épinglage UWP/Store
-        // peut exister sous les deux formes (Copilot.lnk créé par Pin-Taskbar dans User Pinned
-        // ET forme AUMID « shell:AppsFolder\… » stockée dans un profil). Sans fusion, la liste
-        // affiche deux lignes pour la même application (« Copilot » + « Microsoft.…!… »).
-        var appIdToStable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var stableToAppId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            appsFolderNames = TaskbandPinnedReader.GetAppsFolderDisplayNames();
-            foreach (var entry in TaskbandPinnedReader.ReadCurrentUserEntries())
-            {
-                if (entry.Retired) continue;
-                if (!string.IsNullOrWhiteSpace(entry.Path))
-                {
-                    windowsPinnedFileNames.Add(Path.GetFileName(entry.Path));
-                    string stable = TaskbarPinPathResolver.ResolveStableSource(entry.Path);
-                    candidates[stable] = stable;
-                    if (!string.IsNullOrWhiteSpace(entry.AppId))
-                    {
-                        appIdToStable[entry.AppId] = stable;
-                        stableToAppId[stable] = entry.AppId;
-                    }
-                }
-                else if (!string.IsNullOrWhiteSpace(entry.AppId))
-                {
-                    string aumidPath = @"shell:AppsFolder\" + entry.AppId;
-                    windowsPinnedFileNames.Add(entry.AppId);
-                    candidates[aumidPath] = aumidPath;
-                    if (appsFolderNames.TryGetValue(entry.AppId, out string? friendly))
-                        displayNames[aumidPath] = friendly;
-                }
-            }
-        }
-        catch (Exception ex) { FileLog.Write("taskbarpins", $"Lecture du blob Taskband échouée : {ex.Message}"); }
-
-        // Guérison des profils hérités : remplacer les chemins User Pinned périmés
-        // (fichier supprimé au dernier unpin) par leur source stable, et persister.
-        // Clé d'équivalence pour la déduplication du STOCKAGE : un même épinglage peut être
-        // enregistré sous ses deux formes (AUMID « shell:AppsFolder\… » ET .lnk stable relié
-        // par le blob — ex. dev a accumulé les deux pour ChatGPT/Copilot). Les deux formes
-        // partagent la même clé (le chemin .lnk stable) : une seule est conservée en profil.
-        string EquivalenceKey(string stablePath)
-        {
-            const string prefix = @"shell:AppsFolder\";
-            if (stablePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                appIdToStable.TryGetValue(stablePath[prefix.Length..], out string? mapped))
-                return mapped;
-            return stablePath;
-        }
-
-        List<string> HealPins(DesktopProfile prof)
-        {
-            var result = new List<string>();
-            var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            bool changed = false;
-            foreach (string p in prof.PinnedTaskbarItems)
-            {
-                if (string.IsNullOrWhiteSpace(p)) { changed = true; continue; }
-                string stable = TaskbarPinPathResolver.ResolveStableSource(p);
-                if (!string.Equals(stable, p, StringComparison.OrdinalIgnoreCase)) changed = true;
-                if (seenKeys.Add(EquivalenceKey(stable))) result.Add(stable);
-                else changed = true;
-            }
-            if (changed)
-            {
-                prof.PinnedTaskbarItems = result;
-                try { _store.UpsertProfile(prof); }
-                catch (Exception ex) { FileLog.Write("taskbarpins", $"Guérison des épinglages de « {prof.Name} » non persistée : {ex.Message}"); }
-                FileLog.Write("taskbarpins", $"Épinglages de « {prof.Name} » guéris vers des sources stables : [{string.Join("; ", result)}]");
-            }
-            return result;
-        }
-
-        // Forme canonique d'un épinglage de profil DANS LA LISTE uniquement (le stockage
-        // du profil n'est pas réécrit : la forme AUMID y reste, elle est stable) : si un
-        // épinglage AUMID correspond à une entrée du blob déjà pourvue d'un .lnk, on retombe
-        // sur la forme .lnk déjà candidate au lieu d'exposer un doublon.
-        string CanonicalCandidate(string p)
-        {
-            const string prefix = @"shell:AppsFolder\";
-            if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                appIdToStable.TryGetValue(p[prefix.Length..], out string? stable))
-                return stable;
-            return p;
-        }
-
-        var healed = HealPins(profile);
-        _selected.PinnedTaskbarItems = healed;
-        foreach (string p in healed)
-        {
-            string canon = CanonicalCandidate(p);
-            candidates[canon] = canon;
-        }
-
-        // Épinglages des AUTRES profils : toujours proposés (décochés) pour le profil
-        // sélectionné — un élément épinglé chez « dev » (ex. Gemini) doit être
-        // disponible à cocher chez « Pro »/« Perso » sans le ré-pin Windows au préalable.
-        foreach (var other in _store.ListProfiles())
-        {
-            if (other.Id == profile.Id) continue;
-            foreach (string p in HealPins(other))
-            {
-                string canon = CanonicalCandidate(p);
-                if (!ContainsTaskbarPin(candidates.Values, canon)) candidates[canon] = canon;
-                if (p.StartsWith(@"shell:AppsFolder\", StringComparison.OrdinalIgnoreCase))
-                {
-                    string aumid = p[@"shell:AppsFolder\".Length..];
-                    if (appsFolderNames.TryGetValue(aumid, out string? friendly))
-                        displayNames[p] = friendly;
-                }
-            }
-        }
-
-        // Noms d'affichage des formes AUMID encore candidates (épinglage enregistré dans un
-        // profil mais pas actuellement épinglé sous Windows) : sans cela s'affiche le titre
-        // brut « Microsoft.…!… » au lieu du nom de l'application.
-        foreach (string c in candidates.Values)
-        {
-            const string pf = @"shell:AppsFolder\";
-            if (c.StartsWith(pf, StringComparison.OrdinalIgnoreCase) && !displayNames.ContainsKey(c) &&
-                appsFolderNames.TryGetValue(c[pf.Length..], out string? fn))
-                displayNames[c] = fn;
-        }
-
-        foreach (string path in candidates.Values.OrderBy(
-            p => displayNames.TryGetValue(p, out string? f) ? f : TaskbarPinItemViewModel.DisplayNameFor(p),
-            StringComparer.CurrentCultureIgnoreCase))
-        {
-            // AppId de cette ligne : relié par le blob (forme .lnk) ou porté par la forme AUMID.
-            string? vmAppId = null;
-            if (stableToAppId.TryGetValue(path, out string? mappedAppId)) vmAppId = mappedAppId;
-            else if (path.StartsWith(@"shell:AppsFolder\", StringComparison.OrdinalIgnoreCase))
-                vmAppId = path[@"shell:AppsFolder\".Length..];
-
-            // Coché si l'enregistrement du profil porte l'une ou l'autre forme de l'épinglage.
-            bool pinned = ContainsTaskbarPin(profile.PinnedTaskbarItems, path)
-                || (vmAppId is not null &&
-                    ContainsTaskbarPin(profile.PinnedTaskbarItems, @"shell:AppsFolder\" + vmAppId));
-            // Retirable de la liste seulement s'il est enregistré dans CE profil et pas
-            // épinglé sous Windows en ce moment (sinon il réapparaîtrait au chargement).
-            // Les éléments hérités des autres profils n'ont pas de « × » : ils restent
-            // proposés, décochés, dans tous les profils.
-            bool canRemove = pinned && !windowsPinnedFileNames.Contains(Path.GetFileName(path));
-            ImageSource? icon = null;
-            try
-            {
-                // AppId connu (forme .lnk reliée par le blob ou forme AUMID pure) : l'icône
-                // AppsFolder est la vraie icône de l'application — le .lnk stub UWP n'a ni
-                // cible ni IconLocation et son icône associée peut être dégénérée (ChatGPT).
-                // Repli sur l'icône associée du fichier quand l'AppId n'est pas un AUMID
-                // AppsFolder (ex. AppId = chemin d'exe d'une application classique).
-                if (vmAppId is not null) icon = ExtractAppsFolderIconImage(vmAppId);
-                if (icon is null && File.Exists(path)) icon = ExtractIconImage(path);
-            }
-            catch { /* icône de repli absente : ligne sans visuel */ }
-            var vm = new TaskbarPinItemViewModel(path, pinned, icon, canRemove,
-                displayNames.TryGetValue(path, out string? friendlyName) ? friendlyName : null, vmAppId);
-            vm.PropertyChanged += TaskbarPinVm_PropertyChanged;
-            _taskbarPinVMs.Add(vm);
-            TaskbarPinList.Items.Add(vm);
-        }
-
-        TaskbarPinStatus.Text = _taskbarPinVMs.Count == 0
-            ? Loc.Get("TaskbarPins_Empty")
-            : Loc.Format("TaskbarPins_CountFormat", profile.PinnedTaskbarItems.Count, profile.Name);
-        RefreshTaskbarPreview();
-    }
-
-    /// <summary>
-    /// Preview « barre des tâches » de l'onglet : icônes seules (sans titre) des épinglages
-    /// cochés du profil sélectionné, dans l'ordre du stockage du profil.
-    /// </summary>
-    private void RefreshTaskbarPreview()
-    {
-        TaskbarPreviewBar.Items.Clear();
-        if (_selected is null) return;
-
-        var profile = _store.GetProfile(_selected.Id) ?? _selected;
-        var ordered = new List<TaskbarPinItemViewModel>();
-        foreach (string pin in profile.PinnedTaskbarItems)
-        {
-            var vm = _taskbarPinVMs.FirstOrDefault(v =>
-                string.Equals(v.Path, pin, StringComparison.OrdinalIgnoreCase) ||
-                (v.AppId is not null &&
-                 string.Equals(@"shell:AppsFolder\" + v.AppId, pin, StringComparison.OrdinalIgnoreCase)));
-            if (vm is not null && !ordered.Contains(vm)) ordered.Add(vm);
-        }
-        foreach (var vm in _taskbarPinVMs)
-            if (vm.Pinned && !ordered.Contains(vm)) ordered.Add(vm);
-
-        foreach (var vm in ordered) TaskbarPreviewBar.Items.Add(vm);
-    }
-
-    /// <summary>
-    /// Coche/décoche d'un épinglage : enregistré dans le profil sélectionné ; si c'est le profil
-    /// actif, appliqué immédiatement à la barre des tâches via Pin-Taskbar (sans redémarrer Explorer).
-    /// En cas d'échec, le changement est défait (magasin + case) et journalisé.
-    /// </summary>
-    private async void TaskbarPinVm_PropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (_updatingTaskbarPins) return;
-        if (e.PropertyName != nameof(TaskbarPinItemViewModel.Pinned)) return;
-        if (sender is not TaskbarPinItemViewModel vm || _selected is null) return;
-
-        var fresh = _store.GetProfile(_selected.Id);
-        if (fresh is null) return;
-        bool want = vm.Pinned;
-        // L'enregistrement du profil peut porter l'AUTRE forme du même épinglage
-        // (AUMID stocké vs candidat .lnk canonique) : les tests/retraits couvrent les deux.
-        string? aumidForm = vm.AppId is null ? null : @"shell:AppsFolder\" + vm.AppId;
-        bool StoredContains(List<string> pins) =>
-            ContainsTaskbarPin(pins, vm.Path) ||
-            (aumidForm is not null && ContainsTaskbarPin(pins, aumidForm));
-        void StoredRemove(List<string> pins)
-        {
-            RemoveTaskbarPin(pins, vm.Path);
-            if (aumidForm is not null) RemoveTaskbarPin(pins, aumidForm);
-        }
-        try
-        {
-            // Stockage canonique : forme AUMID quand elle est connue (stable), sinon le chemin candidat.
-            if (want) { if (!StoredContains(fresh.PinnedTaskbarItems)) fresh.PinnedTaskbarItems.Add(aumidForm ?? vm.Path); }
-            else StoredRemove(fresh.PinnedTaskbarItems);
-            _store.UpsertProfile(fresh);
-            _selected.PinnedTaskbarItems = fresh.PinnedTaskbarItems;
-
-            if (ActiveProfileId() == _selected.Id)
-            {
-                var res = want
-                    ? await _taskbarPinService.PinAsync(vm.Path)
-                    : await _taskbarPinService.UnpinAsync(vm.Path);
-                if (!res.Success)
-                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(res.Message) ? "Pin-Taskbar" : res.Message);
-                // Recharger la liste seulement si la forme du candidat a changé : un pin
-                // appliqué depuis la forme AUMID vient de créer son .lnk — la ligne doit
-                // passer en forme canonique .lnk pour qu'un décochage ultérieur désépingle
-                // correctement. (Un simple décochage ne recharge pas : la ligne reste
-                // visible et recochable.)
-                if (want && vm.Path.StartsWith(@"shell:AppsFolder\", StringComparison.OrdinalIgnoreCase))
-                    LoadTaskbarPins();
-                TaskbarPinStatus.Text = want ? Loc.Get("TaskbarPins_PinnedNow") : Loc.Get("TaskbarPins_UnpinnedNow");
-            }
-            else
-            {
-                TaskbarPinStatus.Text = Loc.Get("Icons_AppliedNextSwitch");
-            }
-
-            _store.Audit("taskbarpins.update", JsonSerializer.Serialize(new { fresh.Slug, vm.Path, want }));
-            RefreshTaskbarPreview();
-        }
-        catch (Exception ex)
-        {
-            FileLog.Write("taskbarpins", $"Mise à jour d'épinglage « {vm.Path} » échouée : {ex.Message}");
-            try
-            {
-                var saved = _store.GetProfile(_selected.Id);
-                if (saved is not null)
-                {
-                    if (want) StoredRemove(saved.PinnedTaskbarItems);
-                    else if (!StoredContains(saved.PinnedTaskbarItems)) saved.PinnedTaskbarItems.Add(aumidForm ?? vm.Path);
-                    _store.UpsertProfile(saved);
-                    _selected.PinnedTaskbarItems = saved.PinnedTaskbarItems;
-                }
-                _updatingTaskbarPins = true;
-                try { vm.Pinned = !want; } finally { _updatingTaskbarPins = false; }
-                RefreshTaskbarPreview();
-            }
-            catch { /* le statut ci-dessous reste le retour utilisateur */ }
-            TaskbarPinStatus.Text = Loc.Format("TaskbarPins_ErrorFormat", ex.Message);
-        }
-    }
-
-    private async void AddTaskbarPin_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected is null) { TaskbarPinStatus.Text = Loc.Get("Status_SelectProfile"); return; }
-
-        var dialog = new OpenFileDialog
-        {
-            Title = Loc.Get("TaskbarPins_Add"),
-            Filter = "Applications et raccourcis (*.exe;*.lnk;*.msc;*.cpl)|*.exe;*.lnk;*.msc;*.cpl|Tous les fichiers (*.*)|*.*",
-            Multiselect = false,
-        };
-        if (dialog.ShowDialog(this) != true) return;
-
-        // Même guérison que LoadTaskbarPins : ne jamais stocker un .lnk volatile de User Pinned.
-        string chosenPath = TaskbarPinPathResolver.ResolveStableSource(dialog.FileName);
-        var fresh = _store.GetProfile(_selected.Id);
-        if (fresh is null) return;
-        try
-        {
-            if (!ContainsTaskbarPin(fresh.PinnedTaskbarItems, chosenPath))
-                fresh.PinnedTaskbarItems.Add(chosenPath);
-            _store.UpsertProfile(fresh);
-            _selected.PinnedTaskbarItems = fresh.PinnedTaskbarItems;
-
-            bool isActive = ActiveProfileId() == _selected.Id;
-            if (isActive)
-            {
-                var res = await _taskbarPinService.PinAsync(chosenPath);
-                if (!res.Success)
-                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(res.Message) ? "Pin-Taskbar" : res.Message);
-            }
-
-            _store.Audit("taskbarpins.add", JsonSerializer.Serialize(new { fresh.Slug, Path = dialog.FileName }));
-            LoadTaskbarPins();
-            TaskbarPinStatus.Text = isActive ? Loc.Get("TaskbarPins_PinnedNow") : Loc.Get("Icons_AppliedNextSwitch");
-        }
-        catch (Exception ex)
-        {
-            FileLog.Write("taskbarpins", $"Ajout d'épinglage « {dialog.FileName} » échoué : {ex.Message}");
-            TaskbarPinStatus.Text = Loc.Format("TaskbarPins_ErrorFormat", ex.Message);
-        }
-    }
-
-    private void RefreshTaskbarPins_Click(object sender, RoutedEventArgs e) => LoadTaskbarPins();
-
-    /// <summary>Retire un élément ajouté à la main de la liste (et du profil, avec désépinage immédiat si profil actif).</summary>
-    private async void RemoveTaskbarPin_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button button || button.Tag is not TaskbarPinItemViewModel vm || _selected is null) return;
-
-        var fresh = _store.GetProfile(_selected.Id);
-        if (fresh is null) return;
-        string? aumidForm = vm.AppId is null ? null : @"shell:AppsFolder\" + vm.AppId;
-        bool wasPinned = ContainsTaskbarPin(fresh.PinnedTaskbarItems, vm.Path) ||
-            (aumidForm is not null && ContainsTaskbarPin(fresh.PinnedTaskbarItems, aumidForm));
-        try
-        {
-            RemoveTaskbarPin(fresh.PinnedTaskbarItems, vm.Path);
-            if (aumidForm is not null) RemoveTaskbarPin(fresh.PinnedTaskbarItems, aumidForm);
-            _store.UpsertProfile(fresh);
-            _selected.PinnedTaskbarItems = fresh.PinnedTaskbarItems;
-
-            if (wasPinned && ActiveProfileId() == _selected.Id)
-            {
-                var res = await _taskbarPinService.UnpinAsync(vm.Path);
-                if (!res.Success)
-                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(res.Message) ? "Pin-Taskbar" : res.Message);
-            }
-
-            _store.Audit("taskbarpins.removeFromList", JsonSerializer.Serialize(new { fresh.Slug, vm.Path }));
-            LoadTaskbarPins();
-        }
-        catch (Exception ex)
-        {
-            FileLog.Write("taskbarpins", $"Retrait d'épinglage « {vm.Path} » échoué : {ex.Message}");
-            TaskbarPinStatus.Text = Loc.Format("TaskbarPins_ErrorFormat", ex.Message);
         }
     }
 

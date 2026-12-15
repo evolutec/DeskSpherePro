@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
@@ -34,7 +34,6 @@
 
   <data name="Tab_Profile" xml:space="preserve"><value>الملف</value></data>
   <data name="Tab_Icons" xml:space="preserve"><value>الأيقونات</value></data>
-  <data name="Tab_Taskbar" xml:space="preserve"><value>شريط المهام</value></data>
   <data name="Tab_Wallpapers" xml:space="preserve"><value>الخلفيات</value></data>
   <data name="Tab_State" xml:space="preserve"><value>الحالة</value></data>
   <data name="Tab_Settings" xml:space="preserve"><value>الإعدادات</value></data>
@@ -73,17 +72,6 @@
   <data name="Icons_AppliedNextSwitch" xml:space="preserve"><value>يُطبَّق عند التبديل التالي إلى هذا الملف.</value></data>
   <data name="Icons_RestoringPositionsSuffix" xml:space="preserve"><value> (المواضع قيد الاستعادة)</value></data>
   <data name="Icons_IncompleteFormat" xml:space="preserve"><value>تعديل غير مكتمل: {0}</value></data>
-  <data name="TaskbarPins_Intro" xml:space="preserve"><value>اختر التطبيقات المثبتة على شريط المهام لملف التعريف المحدد. تتغير التثبيتات تلقائيًا عند تبديل ملف التعريف.</value></data>
-  <data name="TaskbarPins_ProfileInfoFormat" xml:space="preserve"><value>تثبيتات «{0}» — ملف التعريف النشط: «{1}».</value></data>
-  <data name="TaskbarPins_Add" xml:space="preserve"><value>إضافة تطبيق…</value></data>
-  <data name="TaskbarPins_Refresh" xml:space="preserve"><value>تحديث</value></data>
-  <data name="TaskbarPins_RemoveTooltip" xml:space="preserve"><value>إزالة من القائمة</value></data>
-  <data name="TaskbarPins_ToggleTooltip" xml:space="preserve"><value>التثبيت أو الإزالة لملف التعريف هذا</value></data>
-  <data name="TaskbarPins_PinnedNow" xml:space="preserve"><value>تم التثبيت على شريط المهام.</value></data>
-  <data name="TaskbarPins_UnpinnedNow" xml:space="preserve"><value>تمت الإزالة من شريط المهام.</value></data>
-  <data name="TaskbarPins_ErrorFormat" xml:space="preserve"><value>فشل تحديث شريط المهام: {0}</value></data>
-  <data name="TaskbarPins_Empty" xml:space="preserve"><value>لم يتم العثور على أي تطبيق مثبت. استخدم «إضافة تطبيق…».</value></data>
-  <data name="TaskbarPins_CountFormat" xml:space="preserve"><value>{0} تطبيق(ات) مثبتة لـ «{1}».</value></data>
 
   <data name="Wallpaper_ChooseForProfile" xml:space="preserve"><value>اختر الخلفية المعروضة للملف المختار.</value></data>
   <data name="Wallpaper_Current" xml:space="preserve"><value>الخلفية الحالية</value></data>
@@ -216,4 +204,83 @@
   <data name="Status_WallpaperSavedApplyFailedFormat" xml:space="preserve"><value>حُفظت الخلفية لكن فشل تطبيقها على سطح المكتب: {0}</value></data>
   <data name="Status_WallpaperAppliedToProfileFormat" xml:space="preserve"><value>طُبّقت الخلفية على الملف «{0}»: {1}</value></data>
   <data name="Status_WallpaperSelectedNoProfileFormat" xml:space="preserve"><value>الخلفية المختارة: {0} (لا ملف مختار)</value></data>
+  <data name="Tab_Taskbar" xml:space="preserve"><value>شريط المهام</value></data>
+  <data name="Taskbar_SettingsIntro" xml:space="preserve"><value>شريط مهام DeskSphere: الموضع والشكل واللون والشفافية. تُطبق التغييرات فورًا على الشاشة الرئيسية.</value></data>
+  <data name="Taskbar_ProfileNoteFormat" xml:space="preserve"><value>إعدادات شريط الملف المحدد: «{0}». لكل ملف شريطه الخاص (الموضع والشكل والسمك وارتفاع الشاشة والطول وترتيب الأيقونات ومواضعها)، ويُحفظ فورًا في ملفه الخاص؛ ويظهر عند تفعيل الملف.</value></data>
+  <data name="Taskbar_ProfileActiveFormat" xml:space="preserve"><value>على الشاشة: شريط الملف النشط «{0}».</value></data>
+  <data name="Taskbar_ProfileGlobal" xml:space="preserve"><value>الإعدادات العامة (لا ملف نشط)</value></data>
+  <data name="Taskbar_EnableCustom" xml:space="preserve"><value>إظهار شريط مهام DeskSphere</value></data>
+  <data name="Taskbar_Position" xml:space="preserve"><value>الموضع على الشاشة</value></data>
+  <data name="Taskbar_PosBottom" xml:space="preserve"><value>أسفل</value></data>
+  <data name="Taskbar_PosTop" xml:space="preserve"><value>أعلى</value></data>
+  <data name="Taskbar_PosLeft" xml:space="preserve"><value>يسار</value></data>
+  <data name="Taskbar_PosRight" xml:space="preserve"><value>يمين</value></data>
+  <data name="Taskbar_Shape" xml:space="preserve"><value>الشكل</value></data>
+  <data name="Taskbar_ShapeWin11" xml:space="preserve"><value>Windows 11</value></data>
+  <data name="Taskbar_ShapeDock" xml:space="preserve"><value>رصيف عائم</value></data>
+  <data name="Taskbar_ShapePill" xml:space="preserve"><value>كبسولة</value></data>
+  <data name="Taskbar_ShapeClassic" xml:space="preserve"><value>كلاسيكي</value></data>
+  <data name="Taskbar_ShapeParallelepiped" xml:space="preserve"><value>شكل متوازي ثلاثي الأبعاد</value></data>
+  <data name="Taskbar_ShapeDock2" xml:space="preserve"><value>رصيفان جنبًا إلى جنب</value></data>
+  <data name="Taskbar_ShapeDock3" xml:space="preserve"><value>ثلاثة أرصفة جنبًا إلى جنب</value></data>
+  <data name="Taskbar_Opacity" xml:space="preserve"><value>التعتيم</value></data>
+  <data name="Taskbar_AccentColor" xml:space="preserve"><value>لون الخلفية</value></data>
+  <data name="Taskbar_NotePrimary" xml:space="preserve"><value>المرحلة 2: الشاشة الرئيسية فقط، مع منطقة عمل محجوزة. يبقى شريط Windows ظاهرًا في الأسفل حاليًا؛ سيعطّله المثبت (ويستعيده عند إلغاء التثبيت) في مرحلة لاحقة.</value></data>
+  <data name="Taskbar_TaskViewTooltip" xml:space="preserve"><value>عرض المهام (أجهزة سطح المكتب الافتراضية)</value></data>
+  <data name="Taskbar_Phase4Heading" xml:space="preserve"><value>التخطيط والشاشات وأزرار النظام</value></data>
+  <data name="Taskbar_Alignment" xml:space="preserve"><value>محاذاة الأيقونات</value></data>
+  <data name="Taskbar_AlignLeft" xml:space="preserve"><value>يسار</value></data>
+  <data name="Taskbar_AlignCenter" xml:space="preserve"><value>وسط</value></data>
+  <data name="Taskbar_AlignCustom" xml:space="preserve"><value>مخصص</value></data>
+  <data name="Taskbar_CustomHint" xml:space="preserve"><value>مخصص: اسحب كل أيقونة إلى أي مكان في الشريط؛ يتم حفظ الموضع لهذا الملف.</value></data>
+  <data name="Taskbar_Thickness" xml:space="preserve"><value>سمك الشريط (حجم الأيقونات)</value></data>
+  <data name="Taskbar_Height" xml:space="preserve"><value>الارتفاع على الشاشة</value></data>
+  <data name="Taskbar_HeightNote" xml:space="preserve"><value>الارتفاع الذي يشغله على الشاشة (المنطقة المحجوزة). يضبط السمك أعلاه حجم الأيقونات دون جعل الشريط أطول على الشاشة.</value></data>
+  <data name="Taskbar_ThicknessThin" xml:space="preserve"><value>رفيع</value></data>
+  <data name="Taskbar_ThicknessNormal" xml:space="preserve"><value>عادي</value></data>
+  <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>سميك</value></data>
+  <data name="Taskbar_Length" xml:space="preserve"><value>طول الشريط</value></data>
+  <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>زر ويندوز (ابدأ)</value></data>
+  <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>قائمة ابدأ</value></data>
+  <data name="Taskbar_Volume" xml:space="preserve"><value>مستوى الصوت</value></data>
+  <data name="Taskbar_Battery" xml:space="preserve"><value>البطارية</value></data>
+  <data name="Taskbar_Network" xml:space="preserve"><value>الشبكة</value></data>
+  <data name="Taskbar_HiddenIcons" xml:space="preserve"><value>أيقونات مخفية</value></data>
+  <data name="Taskbar_OpenSoundSettings" xml:space="preserve"><value>فتح إعدادات الصوت</value></data>
+  <data name="Taskbar_OpenPowerSettings" xml:space="preserve"><value>إعدادات الطاقة</value></data>
+  <data name="Taskbar_OpenNetworkSettings" xml:space="preserve"><value>إعدادات الشبكة</value></data>
+  <data name="Taskbar_Charging" xml:space="preserve"><value>جارٍ الشحن</value></data>
+  <data name="Taskbar_Discharging" xml:space="preserve"><value>على البطارية</value></data>
+  <data name="Taskbar_BatteryFull" xml:space="preserve"><value>مشحونة بالكامل</value></data>
+  <data name="Taskbar_NoBattery" xml:space="preserve"><value>لم يتم اكتشاف بطارية.</value></data>
+  <data name="Taskbar_Connected" xml:space="preserve"><value>متصل</value></data>
+  <data name="Taskbar_NotConnected" xml:space="preserve"><value>غير متصل</value></data>
+  <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>لم يتم اكتشاف جهاز إخراج صوت. انقر بزر الماوس الأيمن على أيقونة الدرج لفتح القائمة الأصلية.</value></data>
+  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>يحتفظ Windows بأيقونات الإشعارات المخفية في منطقة التجاوز. افتحها (ستظهر اللوحة الأصلية مرة واحدة):</value></data>
+  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>فتح منطقة الأيقونات المخفية</value></data>
+  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>شريط مهام Windows 11 الأصلي</value></data>
+  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>مرئي (دون تغيير)</value></data>
+  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>مخفي دائمًا</value></data>
+  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>مخفي عند تكبير نافذة</value></data>
+  <data name="Taskbar_NativeNote" xml:space="preserve"><value>عند الإخفاء، يخفي DeskSphere الشريط الأصلي على الشاشات التي تحمل شريطه (يبقى شريطك). إذا أُغلق DeskSphere بشكل غير متوقع، شغّل restore-native-taskbar.ps1 في %LOCALAPPDATA%\DeskSphere\Taskbar لاستعادته.</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>العرض على جميع الشاشات</value></data>
+  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>أزرار النظام</value></data>
+  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>زر ابدأ</value></data>
+  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>زر عرض المهام</value></data>
+  <data name="Taskbar_NotePhase4" xml:space="preserve"><value>المرحلة 4: يمكن توسيط الأيقونات، والشريط يظهر على كل شاشة (مساحة العمل محفوظة على الشاشة الرئيسية فقط)، ومنطقة الإعلامات مستنسخة من Windows (الأيقونات المخفية والشبكة والصوت والبطارية...). مرّر المؤشر نحو 0.5 ثانية فوق زر لمعاينة نوافذه.</value></data>
+  <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
+  <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>لا توجد نوافذ مفتوحة</value></data>
+  <data name="Taskbar_AutoHide" xml:space="preserve"><value>الإخفاء التلقائي (ينزلق خارج الشاشة ويعود عند الحافة)</value></data>
+  <data name="Taskbar_PinnedHeading" xml:space="preserve"><value>التطبيقات المثبتة (شريط DeskSphere)</value></data>
+  <data name="Taskbar_AddPinned" xml:space="preserve"><value>إضافة تطبيق…</value></data>
+  <data name="Taskbar_NoPinned" xml:space="preserve"><value>لا توجد تطبيقات مثبتة بعد. يمكن أيضًا تثبيت التطبيقات المفتوحة من الشريط (نقرة يمين).</value></data>
+  <data name="Taskbar_RemovePinned" xml:space="preserve"><value>إلغاء التثبيت</value></data>
+  <data name="Taskbar_AlreadyPinned" xml:space="preserve"><value>هذا التطبيق مثبّت بالفعل.</value></data>
+  <data name="Taskbar_PinnedAddedFormat" xml:space="preserve"><value>تم التثبيت: {0}</value></data>
+  <data name="Taskbar_UnpinnedFormat" xml:space="preserve"><value>تم إلغاء التثبيت: {0}</value></data>
+  <data name="Taskbar_OpenApp" xml:space="preserve"><value>فتح</value></data>
+  <data name="Taskbar_PinApp" xml:space="preserve"><value>التثبيت في شريط DeskSphere</value></data>
+  <data name="Taskbar_UnpinApp" xml:space="preserve"><value>إلغاء التثبيت من شريط DeskSphere</value></data>
+  <data name="Taskbar_MinimizeWindow" xml:space="preserve"><value>تصغير النافذة</value></data>
+  <data name="Taskbar_CloseWindow" xml:space="preserve"><value>إغلاق النافذة</value></data>
 </root>

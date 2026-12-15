@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
@@ -34,7 +34,6 @@
 
   <data name="Tab_Profile" xml:space="preserve"><value>Profile</value></data>
   <data name="Tab_Icons" xml:space="preserve"><value>Icons</value></data>
-  <data name="Tab_Taskbar" xml:space="preserve"><value>Taskbar</value></data>
   <data name="Tab_Wallpapers" xml:space="preserve"><value>Wallpapers</value></data>
   <data name="Tab_State" xml:space="preserve"><value>Status</value></data>
   <data name="Tab_Settings" xml:space="preserve"><value>Settings</value></data>
@@ -73,17 +72,6 @@
   <data name="Icons_AppliedNextSwitch" xml:space="preserve"><value>Applied on next switch to this profile.</value></data>
   <data name="Icons_RestoringPositionsSuffix" xml:space="preserve"><value> (positions being restored)</value></data>
   <data name="Icons_IncompleteFormat" xml:space="preserve"><value>Incomplete change: {0}</value></data>
-  <data name="TaskbarPins_Intro" xml:space="preserve"><value>Choose the apps pinned to the taskbar for the selected profile. Pins change automatically when switching profiles.</value></data>
-  <data name="TaskbarPins_ProfileInfoFormat" xml:space="preserve"><value>Pinned apps for “{0}” — active profile: “{1}”.</value></data>
-  <data name="TaskbarPins_Add" xml:space="preserve"><value>Add an app…</value></data>
-  <data name="TaskbarPins_Refresh" xml:space="preserve"><value>Refresh</value></data>
-  <data name="TaskbarPins_RemoveTooltip" xml:space="preserve"><value>Remove from this list</value></data>
-  <data name="TaskbarPins_ToggleTooltip" xml:space="preserve"><value>Pin or unpin for this profile</value></data>
-  <data name="TaskbarPins_PinnedNow" xml:space="preserve"><value>Pinned to the taskbar.</value></data>
-  <data name="TaskbarPins_UnpinnedNow" xml:space="preserve"><value>Removed from the taskbar.</value></data>
-  <data name="TaskbarPins_ErrorFormat" xml:space="preserve"><value>Taskbar update failed: {0}</value></data>
-  <data name="TaskbarPins_Empty" xml:space="preserve"><value>No pinned app found. Use “Add an app…”.</value></data>
-  <data name="TaskbarPins_CountFormat" xml:space="preserve"><value>{0} pinned app(s) for “{1}”.</value></data>
 
   <data name="Wallpaper_ChooseForProfile" xml:space="preserve"><value>Choose the wallpaper shown for the selected profile.</value></data>
   <data name="Wallpaper_Current" xml:space="preserve"><value>Current wallpaper</value></data>
@@ -216,4 +204,83 @@
   <data name="Status_WallpaperSavedApplyFailedFormat" xml:space="preserve"><value>Wallpaper saved but applying it to the desktop failed: {0}</value></data>
   <data name="Status_WallpaperAppliedToProfileFormat" xml:space="preserve"><value>Wallpaper applied to profile “{0}”: {1}</value></data>
   <data name="Status_WallpaperSelectedNoProfileFormat" xml:space="preserve"><value>Wallpaper selected: {0} (no profile selected)</value></data>
+  <data name="Tab_Taskbar" xml:space="preserve"><value>Taskbar</value></data>
+  <data name="Taskbar_SettingsIntro" xml:space="preserve"><value>DeskSphere taskbar: position, shape, color and transparency. Changes apply immediately on the primary monitor.</value></data>
+  <data name="Taskbar_ProfileNoteFormat" xml:space="preserve"><value>Taskbar settings for the selected profile: “{0}”. Each profile has its own bar (position, shape, thickness, screen height, length, icon order and placement), saved immediately to its own file; it appears when the profile becomes active.</value></data>
+  <data name="Taskbar_ProfileActiveFormat" xml:space="preserve"><value>On screen: bar of active profile “{0}”.</value></data>
+  <data name="Taskbar_ProfileGlobal" xml:space="preserve"><value>global settings (no active profile)</value></data>
+  <data name="Taskbar_EnableCustom" xml:space="preserve"><value>Show the DeskSphere taskbar</value></data>
+  <data name="Taskbar_Position" xml:space="preserve"><value>Screen position</value></data>
+  <data name="Taskbar_PosBottom" xml:space="preserve"><value>Bottom</value></data>
+  <data name="Taskbar_PosTop" xml:space="preserve"><value>Top</value></data>
+  <data name="Taskbar_PosLeft" xml:space="preserve"><value>Left</value></data>
+  <data name="Taskbar_PosRight" xml:space="preserve"><value>Right</value></data>
+  <data name="Taskbar_Shape" xml:space="preserve"><value>Shape</value></data>
+  <data name="Taskbar_ShapeWin11" xml:space="preserve"><value>Windows 11</value></data>
+  <data name="Taskbar_ShapeDock" xml:space="preserve"><value>Floating dock</value></data>
+  <data name="Taskbar_ShapePill" xml:space="preserve"><value>Pill</value></data>
+  <data name="Taskbar_ShapeClassic" xml:space="preserve"><value>Classic</value></data>
+  <data name="Taskbar_ShapeParallelepiped" xml:space="preserve"><value>Parallelepiped</value></data>
+  <data name="Taskbar_ShapeDock2" xml:space="preserve"><value>2 docks side by side</value></data>
+  <data name="Taskbar_ShapeDock3" xml:space="preserve"><value>3 docks side by side</value></data>
+  <data name="Taskbar_Opacity" xml:space="preserve"><value>Opacity</value></data>
+  <data name="Taskbar_AccentColor" xml:space="preserve"><value>Background color</value></data>
+  <data name="Taskbar_NotePrimary" xml:space="preserve"><value>Phase 2: primary monitor only, with a reserved work area. The Windows taskbar stays visible below for now; the installer will disable it (and restore it on uninstall) in a later phase.</value></data>
+  <data name="Taskbar_TaskViewTooltip" xml:space="preserve"><value>Task View (virtual desktops)</value></data>
+  <data name="Taskbar_Phase4Heading" xml:space="preserve"><value>Layout, monitors and system buttons</value></data>
+  <data name="Taskbar_Alignment" xml:space="preserve"><value>Icon alignment</value></data>
+  <data name="Taskbar_AlignLeft" xml:space="preserve"><value>Left</value></data>
+  <data name="Taskbar_AlignCenter" xml:space="preserve"><value>Centered</value></data>
+  <data name="Taskbar_AlignCustom" xml:space="preserve"><value>Custom</value></data>
+  <data name="Taskbar_CustomHint" xml:space="preserve"><value>Custom: drag each icon anywhere in the bar; its position is remembered for this profile.</value></data>
+  <data name="Taskbar_Thickness" xml:space="preserve"><value>Bar thickness (icon size)</value></data>
+  <data name="Taskbar_Height" xml:space="preserve"><value>Height on screen</value></data>
+  <data name="Taskbar_HeightNote" xml:space="preserve"><value>Height taken up on screen (reserved area). Thickness above sets icon size without making the bar taller on screen.</value></data>
+  <data name="Taskbar_ThicknessThin" xml:space="preserve"><value>Thin</value></data>
+  <data name="Taskbar_ThicknessNormal" xml:space="preserve"><value>Normal</value></data>
+  <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>Thick</value></data>
+  <data name="Taskbar_Length" xml:space="preserve"><value>Bar length</value></data>
+  <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>Windows Start button</value></data>
+  <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>Start menu</value></data>
+  <data name="Taskbar_Volume" xml:space="preserve"><value>Volume</value></data>
+  <data name="Taskbar_Battery" xml:space="preserve"><value>Battery</value></data>
+  <data name="Taskbar_Network" xml:space="preserve"><value>Network</value></data>
+  <data name="Taskbar_HiddenIcons" xml:space="preserve"><value>Hidden icons</value></data>
+  <data name="Taskbar_OpenSoundSettings" xml:space="preserve"><value>Open sound settings</value></data>
+  <data name="Taskbar_OpenPowerSettings" xml:space="preserve"><value>Power settings</value></data>
+  <data name="Taskbar_OpenNetworkSettings" xml:space="preserve"><value>Network settings</value></data>
+  <data name="Taskbar_Charging" xml:space="preserve"><value>Charging</value></data>
+  <data name="Taskbar_Discharging" xml:space="preserve"><value>On battery</value></data>
+  <data name="Taskbar_BatteryFull" xml:space="preserve"><value>Fully charged</value></data>
+  <data name="Taskbar_NoBattery" xml:space="preserve"><value>No battery detected.</value></data>
+  <data name="Taskbar_Connected" xml:space="preserve"><value>Connected</value></data>
+  <data name="Taskbar_NotConnected" xml:space="preserve"><value>Not connected</value></data>
+  <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>No audio output device detected. Right-click a tray icon to open the native menu.</value></data>
+  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>Windows keeps hidden notification icons in its overflow area. Open it (the native panel appears once):</value></data>
+  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>Open hidden icons area</value></data>
+  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Windows 11 native taskbar</value></data>
+  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>Visible (unchanged)</value></data>
+  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>Always hidden</value></data>
+  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>Hidden when a window is maximized</value></data>
+  <data name="Taskbar_NativeNote" xml:space="preserve"><value>When hidden, DeskSphere hides the native bar on the monitors with its own bar (yours stays). If DeskSphere closes unexpectedly, run restore-native-taskbar.ps1 in %LOCALAPPDATA%\DeskSphere\Taskbar to bring it back.</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Show on all monitors</value></data>
+  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>System buttons</value></data>
+  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>Start button</value></data>
+  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>Task View button</value></data>
+  <data name="Taskbar_NotePhase4" xml:space="preserve"><value>Phase 4: icons can be centered, the bar appears on every monitor (work area reserved on the primary monitor only), and the notification area is cloned from Windows (hidden icons, network, volume, battery...). Hover a button about 0.5 s to preview its windows.</value></data>
+  <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
+  <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>No open window</value></data>
+  <data name="Taskbar_AutoHide" xml:space="preserve"><value>Auto-hide (slides away, reappears at the screen edge)</value></data>
+  <data name="Taskbar_PinnedHeading" xml:space="preserve"><value>Pinned applications (DeskSphere taskbar)</value></data>
+  <data name="Taskbar_AddPinned" xml:space="preserve"><value>Add an application…</value></data>
+  <data name="Taskbar_NoPinned" xml:space="preserve"><value>No pinned application yet. Open apps can also be pinned from the taskbar (right-click).</value></data>
+  <data name="Taskbar_RemovePinned" xml:space="preserve"><value>Unpin</value></data>
+  <data name="Taskbar_AlreadyPinned" xml:space="preserve"><value>This application is already pinned.</value></data>
+  <data name="Taskbar_PinnedAddedFormat" xml:space="preserve"><value>Pinned: {0}</value></data>
+  <data name="Taskbar_UnpinnedFormat" xml:space="preserve"><value>Unpinned: {0}</value></data>
+  <data name="Taskbar_OpenApp" xml:space="preserve"><value>Open</value></data>
+  <data name="Taskbar_PinApp" xml:space="preserve"><value>Pin to the DeskSphere taskbar</value></data>
+  <data name="Taskbar_UnpinApp" xml:space="preserve"><value>Unpin from the DeskSphere taskbar</value></data>
+  <data name="Taskbar_MinimizeWindow" xml:space="preserve"><value>Minimize window</value></data>
+  <data name="Taskbar_CloseWindow" xml:space="preserve"><value>Close window</value></data>
 </root>

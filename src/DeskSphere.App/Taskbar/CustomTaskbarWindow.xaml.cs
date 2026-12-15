@@ -1,0 +1,2446 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Interop;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using DeskSphere.App.Localization;
+using DeskSphere.Core;
+using DeskSphere.Core.Taskbar;
+using DeskSphere.Windows;
+
+namespace DeskSphere.App.Taskbar;
+
+/// <summary>
+/// Fenêtre de la barre des tâches custom DeskSphere : sans bordure, transparente,
+/// toujours au premier plan, jamais activée. Positionnement écran, zone de travail
+/// et auto-hide sont gérés par <see cref="TaskbarHost"/> ; cette fenêtre dessine le
+/// panneau (forme/couleur/opacité), TOUTES les icônes dans un panneau unique et
+/// réordonnable par glisser-déposer (bouton Windows, bouton DeskSphere, Affichage
+/// des tâches, applications épinglées, fenêtres ouvertes — ordre persisté dans
+/// <see cref="TaskbarSettings.IconOrder"/>), la zone de notification intégrée
+/// (vrais boutons avec icônes capturées et flyouts DeskSphere : volume, batterie,
+/// réseau) et l'horloge avec date. Survol d'un bouton = aperçus DWM des fenêtres.
+/// </summary>
+public partial class CustomTaskbarWindow : Window
+{
+    private const double PreviewWidthDip = 300;
+    private const double PreviewHeightDip = 210;
+    private const double PreviewGapDip = 8;
+
+    private static readonly Brush HighlightBrush = Freeze(new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)));
+    private static readonly Brush IndicatorBrush = Freeze(new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)));
+    private static readonly Brush PanelBorderBrush = Freeze(new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)));
+    private static readonly Brush SeparatorBrush = Freeze(new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)));
+    private static readonly Brush TransparentBrush = Freeze(new SolidColorBrush(Colors.Transparent));
+    private static readonly Brush FlyoutButtonBrush = Freeze(new SolidColorBrush(Color.FromArgb(255, 46, 52, 70)));
+
+    private enum TrayKind { Volume, Battery, Network, Hidden, Other }
+
+    private sealed record IconDescriptor(string Token, string Kind, Func<Button> Factory);
+
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _windowsTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly DispatcherTimer _previewHideTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    private readonly DispatcherTimer _trayTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer _syntheticRestoreTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
+
+    private readonly List<ThumbnailPreviewWindow> _previews = new();
+    private readonly Dictionary<string, string> _resolvedTargets = new(StringComparer.OrdinalIgnoreCase);
+    // Bitmaps d'icônes tray capturés via miniatures DWM transitoires (voir RefreshTrayIcons).
+    private readonly Dictionary<string, BitmapSource> _trayIconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private TaskbarSettings _settings = TaskbarSettings.Default();
+    /// <summary>Taille des boutons d'icônes (DIP), dérivée de l'épaisseur choisie, bornée par la hauteur écran (HeightDip).</summary>
+    private double _iconSize = 44;
+    /// <summary>Espaceurs invisibles séparant les segments des formes multi-docks (mesurés pour dessiner les panneaux).</summary>
+    private readonly List<Border> _segmentSpacers = new();
+    private bool _shapeDrawQueued;
+    /// <summary>Conteneur des icônes : StackPanel en flux (Left/Center), Canvas en placement libre (Custom).</summary>
+    private Panel? _iconsPanel;
+    /// <summary>Canvas du placement libre : chaque icône y est positionnée en absolu (Left/Top), jamais en flux.</summary>
+    private Canvas? _iconsCanvas;
+    /// <summary>Position Canvas du bouton dragué au départ du geste (placement libre uniquement).</summary>
+    private double _dragStartCanvasX;
+    private double _dragStartCanvasY;
+    private StackPanel? _trayPanel;
+    private TextBlock? _clock;
+    private TrayFlyoutWindow? _trayFlyout;
+    private string _windowsSignature = "\0not-built";
+    private string _traySignature = "\0not-built";
+    /// <summary>Barre native cachée par l'hôte : ne plus interroger UIA (source cloaked, timeouts ~60 s).</summary>
+    private bool _nativeHidden;
+    private bool _isPointerOverBar;
+    private bool _isPointerOverPreview;
+    private bool _restoreAfterSyntheticClick;
+    private List<RunningWindow>? _pendingPreviewWindows;
+    private Button? _pendingPreviewAnchor;
+    private Button? _currentPreviewAnchor;
+    private PixelRect _monitorPx;
+    private double _monitorScale = 1.0;
+    private bool _isPrimaryMonitor;
+    private bool _hasMonitorContext;
+
+    // Glisser-déposer des icônes (maintien du clic gauche + déplacement).
+    // Le bouton dragué SUIT le curseur (RenderTransform, aucun impact layout) et
+    // un marqueur d'insertion indique la position cible ; l'ordre n'est commité
+    // qu'au relâchement. Surtout : RefreshRunningWindows est suspendu pendant le
+    // drag — auparavant le timer (1,5 s / changement de fenêtre active) reconstruisait
+    // les boutons en plein drag, le bouton dragué disparaissait du panneau
+    // (index=-1 dans les logs) et le déplacement n'était jamais persisté.
+    private Button? _dragButton;
+    private Point _dragStartWindowPoint;
+    private bool _dragging;
+    private bool _suppressIconClick;
+    private int _dragStartButtonOrdinal = -1;
+    private int _dragInsertButtonIndex = -1;
+    private DragMarkerAdorner? _dragMarker;
+
+    /// <summary>Action du bouton DeskSphere (ouvre la fenêtre principale DeskSphere, distinct du bouton Windows).</summary>
+    public Action? StartRequested { get; set; }
+
+    /// <summary>Notifie l'hôte qu'un épinglage/désépinage ou un réordonnancement depuis la barre a modifié les réglages (persistance).</summary>
+    public Action? PinnedAppsChanged { get; set; }
+
+    /// <summary>Déplace les fenêtres auxiliaires (aperçus, flyout tray) vers le bureau virtuel donné ; l'hôte déplace la barre elle-même.</summary>
+    public void FollowDesktop(Guid desktopId, VirtualDesktopService virtualDesktops)
+    {
+        foreach (var preview in _previews)
+        {
+            IntPtr hwnd = new WindowInteropHelper(preview).Handle;
+            if (hwnd != IntPtr.Zero) virtualDesktops.TryMoveWindowToDesktop(hwnd, desktopId);
+        }
+        if (_trayFlyout is { IsVisible: true })
+        {
+            IntPtr hwnd = new WindowInteropHelper(_trayFlyout).Handle;
+            if (hwnd != IntPtr.Zero) virtualDesktops.TryMoveWindowToDesktop(hwnd, desktopId);
+        }
+    }
+
+    /// <summary>Curseur sur la barre ou un aperçu : l'hôte ne doit pas masquer la barre (auto-hide).</summary>
+    public bool IsPointerHovering => _isPointerOverBar || _isPointerOverPreview;
+
+    /// <summary>Un aperçu est affiché : l'hôte attend sa fermeture avant de masquer la barre.</summary>
+    public bool IsPreviewOpen => _previews.Count > 0;
+
+    public CustomTaskbarWindow()
+    {
+        InitializeComponent();
+        _clockTimer.Tick += (_, _) => UpdateClock();
+        _windowsTimer.Tick += (_, _) => RefreshRunningWindows();
+        _trayTimer.Tick += (_, _) => RefreshTrayIcons();
+        _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); ShowPendingPreview(); };
+        _previewHideTimer.Tick += (_, _) => { _previewHideTimer.Stop(); HidePreviews(); };
+        _syntheticRestoreTimer.Tick += (_, _) =>
+        {
+            _syntheticRestoreTimer.Stop();
+            if (_restoreAfterSyntheticClick)
+            {
+                _restoreAfterSyntheticClick = false;
+                try { Show(); } catch { /* fenêtre déjà fermée */ }
+                RefreshTrayIcons();
+            }
+        };
+        PreviewMouseMove += OnIconDragMouseMove;
+        PreviewMouseLeftButtonUp += OnIconDragMouseUp;
+        SizeChanged += (_, _) => ScheduleShapeRedraw();
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                RefreshTrayIcons();
+                RefreshRunningWindows();
+            }
+            else
+            {
+                CloseTrayFlyout();
+                HidePreviews();
+            }
+        };
+        MouseEnter += (_, _) => { _isPointerOverBar = true; _previewHideTimer.Stop(); };
+        MouseLeave += (_, _) =>
+        {
+            _isPointerOverBar = false;
+            CancelPendingPreview();
+            if (_previews.Count > 0) _previewHideTimer.Start();
+        };
+        _clockTimer.Start();
+        _windowsTimer.Start();
+        _trayTimer.Start();
+        Closed += (_, _) =>
+        {
+            _clockTimer.Stop();
+            _windowsTimer.Stop();
+            _previewTimer.Stop();
+            _previewHideTimer.Stop();
+            _trayTimer.Stop();
+            _syntheticRestoreTimer.Stop();
+            HidePreviews();
+            CloseTrayFlyout();
+            _trayFlyout?.Dispose();
+            _trayFlyout = null;
+        };
+    }
+
+    /// <summary>Renseigne le moniteur hôte (pixels physiques, échelle, principal) pour la zone tray intégrée et les aperçus.</summary>
+    public void SetMonitorContext(PixelRect monitorPx, double scale, bool isPrimary)
+    {
+        bool changed = !_hasMonitorContext || monitorPx != _monitorPx || isPrimary != _isPrimaryMonitor || Math.Abs(scale - _monitorScale) > 0.001;
+        _monitorPx = monitorPx;
+        _monitorScale = scale;
+        _isPrimaryMonitor = isPrimary;
+        _hasMonitorContext = true;
+        if (changed)
+        {
+            _traySignature = "\0not-built";
+            RefreshTrayIcons();
+        }
+    }
+
+    /// <summary>Applique forme, couleur, opacité et orientation, puis reconstruit le contenu.</summary>
+    public void SetAppearance(TaskbarSettings settings)
+    {
+        _settings = settings;
+        _settings.PinnedApps ??= new List<PinnedTaskbarApp>();
+        _settings.IconOrder ??= new List<string>();
+        bool wasNativeHidden = _nativeHidden;
+        _nativeHidden = settings.NativeTaskbar != NativeTaskbarVisibility.Visible;
+        if (wasNativeHidden && !_nativeHidden) _traySignature = "\0not-built"; // native réaffichée : ré-enquêter le tray
+        HidePreviews();
+        CloseTrayFlyout();
+        // La hauteur choisie (épaisseur) pilote aussi la taille des icônes, en
+        // dock/pilule comme en barre pleine : 56 DIP → 44 (comportement historique).
+        // Épaisseur = taille des icônes ; hauteur écran (HeightDip) bornée séparément :
+        // les icônes ne dépassent jamais la hauteur occupée sur l'écran.
+        _iconSize = Math.Clamp(Math.Min(settings.ThicknessDip, settings.EffectiveHeightDip) - 12, 24, 110);
+        double radius = TaskbarGeometry.GetCornerRadiusDip(settings.Shape, settings.EffectiveHeightDip);
+        PanelBorder.CornerRadius = new CornerRadius(radius);
+        bool canvasShape = TaskbarGeometry.UsesCanvasBackground(settings.Shape);
+        BackgroundCanvas.Visibility = canvasShape ? Visibility.Visible : Visibility.Collapsed;
+        if (canvasShape)
+        {
+            // Fond dessiné par canvas (parallélépipède / multi-docks) : le Border
+            // devient transparent et pleine fenêtre, le canvas dessine ses
+            // propres retraits (panneaux flottants).
+            PanelBorder.Margin = new Thickness(0);
+            PanelBorder.Background = TransparentBrush;
+            PanelBorder.BorderBrush = TransparentBrush;
+        }
+        else
+        {
+            PanelBorder.Margin = settings.Shape switch
+            {
+                TaskbarShape.Dock => new Thickness(10),
+                TaskbarShape.Pill => new Thickness(6),
+                _ => new Thickness(0),
+            };
+            PanelBorder.Background = MakeBackground(settings);
+            PanelBorder.BorderBrush = PanelBorderBrush;
+        }
+        RebuildLayout();
+        RefreshRunningWindows(force: true);
+        RefreshTrayIcons();
+        ScheduleShapeRedraw();
+    }
+
+    public void RefreshRunningWindows() => RefreshRunningWindows(force: false);
+
+    private void RefreshRunningWindows(bool force)
+    {
+        if (_iconsPanel is null) return;
+        // Jamais de reconstruction pendant un drag en cours (voir _dragButton).
+        if (_dragButton is not null) return;
+        var windows = RunningWindowTracker.Refresh();
+        IntPtr foreground = RunningWindowTracker.GetForegroundWindowHandle();
+        string pinnedSignature = string.Join("|", _settings.PinnedApps.Select(p => p.Path + ">" + p.EffectiveTargetPath));
+        string signature = pinnedSignature + "\0" +
+            string.Join("|", windows.Select(w => $"{w.Handle.ToInt64()}:{w.Title}:{w.IconPath}")) +
+            $"@{foreground.ToInt64()}" +
+            $"|{string.Join(",", _settings.IconOrder ?? new List<string>())}" +
+            $"|{_settings.ShowWindowsButton}/{_settings.ShowStartButton}/{_settings.ShowTaskViewButton}" +
+            $"|{_settings.Alignment}/{_settings.Shape}/{_iconSize:0.#}/{_settings.EffectiveHeightDip:0.#}/{Width:0}/{Height:0}" +
+            $"|{string.Join(",", (_settings.IconPlacements ?? new List<IconPlacement>()).Select(p => $"{p.Token}@{p.X:0.#},{p.Y:0.#}"))}";
+        if (!force && signature == _windowsSignature) return;
+        _windowsSignature = signature;
+
+        var matchedHandles = new HashSet<long>();
+        var descriptors = new List<IconDescriptor>();
+
+        if (_settings.ShowWindowsButton)
+            descriptors.Add(new IconDescriptor("sys:windows", "sys", MakeWindowsButton));
+        if (_settings.ShowStartButton)
+            descriptors.Add(new IconDescriptor("sys:desksphere", "sys", MakeStartButton));
+        if (_settings.ShowTaskViewButton)
+            descriptors.Add(new IconDescriptor("sys:taskview", "sys", MakeTaskViewButton));
+
+        foreach (var pin in _settings.PinnedApps)
+        {
+            var matches = windows.Where(w => MatchesPinned(pin, w)).ToList();
+            foreach (var match in matches) matchedHandles.Add(match.Handle.ToInt64());
+            string token = PinToken(pin);
+            descriptors.Add(new IconDescriptor(token, "pin", () => MakePinnedButton(pin, matches, foreground)));
+        }
+
+        foreach (var window in windows)
+        {
+            if (matchedHandles.Contains(window.Handle.ToInt64())) continue;
+            descriptors.Add(new IconDescriptor(RunToken(window), "run", () => MakeRunningButton(window, foreground)));
+        }
+
+        var ordered = OrderDescriptors(descriptors);
+        bool hasPin = ordered.Any(d => d.Kind == "pin");
+        bool separatorPlaced = false;
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+
+        // Multi-docks : indices de boutons où insérer les espaceurs séparant les
+        // panneaux (segments contigus de taille ~égale, horloge en fin de barre).
+        int segments = TaskbarGeometry.GetSegmentCount(_settings.Shape);
+        var segmentSplits = new HashSet<int>();
+        if (segments > 1)
+        {
+            for (int s = 1; s < segments; s++)
+            {
+                int split = (int)Math.Ceiling(ordered.Count * (double)s / segments);
+                if (split > 0 && split < ordered.Count) segmentSplits.Add(split);
+            }
+        }
+
+        // Défense : un adorner survivrait au Clear() des enfants (couche séparée).
+        if (_dragMarker is not null)
+        {
+            try { AdornerLayer.GetAdornerLayer(_dragMarker.AdornedElement)?.Remove(_dragMarker); } catch { /* déjà retiré */ }
+            _dragMarker = null;
+        }
+
+        _segmentSpacers.Clear();
+        _iconsPanel.Children.Clear();
+
+        // Placement libre : conteneur Canvas, positions ABSOLUES (aucun flux) —
+        // une icône peut rester seule à gauche, une autre tout à droite, etc.
+        if (_settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
+        {
+            BuildFreePlacement(ordered, horizontal);
+            ScheduleShapeRedraw();
+            return;
+        }
+
+        // Flux (Left/Center) : boutons créés une fois ; longueurs le long de l'axe
+        // connues sans layout (_iconSize + marges 2+2, séparateur = 13 DIP).
+        var buttons = new List<Button>();
+        var lengths = new List<double>();
+        foreach (var descriptor in ordered)
+        {
+            var button = descriptor.Factory();
+            button.Tag = descriptor.Token;
+            AttachDrag(button, descriptor.Token);
+            double len = (horizontal ? button.Width : button.Height) + 4;
+            if (descriptor.Kind == "run" && hasPin && !separatorPlaced && buttons.Count > 0)
+            {
+                len += 13; // séparateur avant la première fenêtre (dans son segment)
+                separatorPlaced = true;
+            }
+            buttons.Add(button);
+            lengths.Add(len);
+        }
+
+        // Multi-docks : découpes choisies pour que TOUS les segments aient la
+        // même longueur — plus long segment (dernier + tray/horloge) visé, les
+        // autres complétés par un remplisseur invisible en fin de segment.
+        var splits = new List<int>();
+        var fillers = new Dictionary<int, double>();
+        if (segments > 1 && buttons.Count >= segments)
+        {
+            double windowAlong = horizontal ? Width : Height;
+            ComputeEqualSegmentFillers(lengths, segments, TrayClockLength(horizontal), windowAlong, splits, fillers);
+        }
+        else if (segments > 1)
+        {
+            splits.AddRange(segmentSplits);
+        }
+
+        separatorPlaced = false;
+        int segmentIndex = 0;
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            if (splits.Contains(i) && _iconsPanel.Children.Count > 0)
+            {
+                _iconsPanel.Children.Add(MakeSegmentSpacer());
+                segmentIndex++;
+            }
+            if (ordered[i].Kind == "run" && hasPin && !separatorPlaced && _iconsPanel.Children.Count > 0)
+            {
+                _iconsPanel.Children.Add(MakeSeparator());
+                separatorPlaced = true;
+            }
+            _iconsPanel.Children.Add(buttons[i]);
+
+            bool segmentEnds = i == buttons.Count - 1 || splits.Contains(i + 1);
+            if (segmentEnds && fillers.TryGetValue(segmentIndex, out double filler) && filler > 0.5)
+                _iconsPanel.Children.Add(MakeFiller(filler, horizontal));
+        }
+        // Le fond canvas (segments multi-docks) se mesure APRÈS le passage de layout.
+        ScheduleShapeRedraw();
+    }
+
+    /// <summary>
+    /// Longueur cumulée tray + horloge (dernier segment multi-docks), calculée
+    /// sans layout : boutons tray (largeur/hauteur + marges) et texte d'horloge
+    /// mesuré (FormattedText, même police/taille que l'affichage).
+    /// </summary>
+    private double TrayClockLength(bool horizontal)
+    {
+        double tray = 0;
+        if (_trayPanel is not null && _trayPanel.Visibility == Visibility.Visible)
+        {
+            foreach (var child in _trayPanel.Children.OfType<FrameworkElement>())
+            {
+                double d = horizontal ? child.Width : child.Height;
+                if (double.IsNaN(d) || d <= 0)
+                {
+                    try { child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); d = horizontal ? child.DesiredSize.Width : child.DesiredSize.Height; }
+                    catch { d = 0; }
+                }
+                tray += d + (horizontal ? child.Margin.Left + child.Margin.Right : child.Margin.Top + child.Margin.Bottom);
+            }
+        }
+
+        double clock = 0;
+        if (_clock is not null && !string.IsNullOrWhiteSpace(_clock.Text))
+        {
+            try
+            {
+                var formatted = new FormattedText(
+                    _clock.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    new Typeface(_clock.FontFamily, _clock.FontStyle, _clock.FontWeight, _clock.FontStretch),
+                    _clock.FontSize, Brushes.Black, 1);
+                clock = horizontal
+                    ? formatted.Width + _clock.Margin.Left + _clock.Margin.Right
+                    : formatted.Height + _clock.Margin.Top + _clock.Margin.Bottom;
+            }
+            catch { clock = 0; }
+        }
+
+        double len = tray + clock;
+        // Tray pas encore rafraîchi (rebuild avant RefreshTrayIcons) : estimer large.
+        return len > 10 ? len + 6 : (horizontal ? 150 : 90);
+    }
+
+    /// <summary>
+    /// Répartition multi-docks à longueurs ÉGALES, quelle que soit la répartition
+    /// des icônes : quand la longueur de la fenêtre est connue, chaque segment
+    /// vise exactement (fenêtre − retraits − écarts) / nombre de segments
+    /// (dernier segment : cible − tray/horloge, le reliquat étant absorbé par
+    /// l'espace libre avant tray/horloge) ; remplisseurs invisibles en fin de
+    /// segment pour égaler les longueurs. Repli (fenêtre pas encore placée) :
+    /// découpes minimisant le plus long segment, tray/horloge inclus dans le dernier.
+    /// </summary>
+    private static void ComputeEqualSegmentFillers(List<double> lengths, int segments, double trayClock, double windowAlong, List<int> splits, Dictionary<int, double> fillers)
+    {
+        int n = lengths.Count;
+        var prefix = new double[n + 1];
+        for (int i = 0; i < n; i++) prefix[i + 1] = prefix[i] + lengths[i];
+        double SegLen(int from, int toExclusive) => prefix[toExclusive] - prefix[from];
+
+        List<int[]> Candidates()
+        {
+            var all = new List<int[]>();
+            if (segments == 2)
+            {
+                for (int i = 1; i < n; i++) all.Add(new[] { i });
+            }
+            else
+            {
+                for (int i = 1; i < n - 1; i++)
+                    for (int j = i + 1; j < n; j++)
+                        all.Add(new[] { i, j });
+            }
+            return all;
+        }
+
+        double GapsTotal() => (segments - 1) * SegmentGapDip;
+
+        if (windowAlong > (segments * 60) && !double.IsNaN(windowAlong))
+        {
+            double target = (windowAlong - 8 - GapsTotal()) / segments;
+            var targets = new double[segments];
+            for (int s = 0; s < segments; s++)
+                targets[s] = s == segments - 1 ? Math.Max(40, target - trayClock) : target;
+
+            int[]? best = null;
+            double bestCost = double.MaxValue;
+            foreach (var candidate in Candidates())
+            {
+                double cost = 0;
+                int prev = 0;
+                for (int s = 0; s < segments; s++)
+                {
+                    int to = s < candidate.Length ? candidate[s] : n;
+                    double diff = SegLen(prev, to) - targets[s];
+                    cost += diff * diff;
+                    prev = to;
+                }
+                if (cost < bestCost) { bestCost = cost; best = candidate; }
+            }
+            if (best is null) return;
+            splits.AddRange(best);
+            int from = 0;
+            for (int s = 0; s < segments - 1; s++)
+            {
+                double filler = targets[s] - SegLen(from, best[s]);
+                if (filler > 0.5) fillers[s] = filler;
+                from = best[s];
+            }
+            return;
+        }
+
+        // Repli : minimiser le plus long segment (tray/horloge dans le dernier).
+        double SegLenWithTray(int from, int toExclusive, bool last) => SegLen(from, toExclusive) + (last ? trayClock : 0);
+        int[]? bestFallback = null;
+        double bestMax = double.MaxValue;
+        double bestCostFallback = double.MaxValue;
+        foreach (var candidate in Candidates())
+        {
+            var lens = new List<double>();
+            int prev = 0;
+            foreach (int s in candidate) { lens.Add(SegLenWithTray(prev, s, false)); prev = s; }
+            lens.Add(SegLenWithTray(prev, n, true));
+            double max = lens.Max();
+            double cost = lens.Sum(l => (max - l) * (max - l));
+            if (max < bestMax - 0.01 || (Math.Abs(max - bestMax) <= 0.01 && cost < bestCostFallback))
+            {
+                bestFallback = candidate;
+                bestMax = max;
+                bestCostFallback = cost;
+            }
+        }
+        if (bestFallback is null) return;
+        splits.AddRange(bestFallback);
+        int fromFallback = 0;
+        for (int s = 0; s < segments; s++)
+        {
+            int to = s < bestFallback.Length ? bestFallback[s] : n;
+            double len = SegLenWithTray(fromFallback, to, s == segments - 1);
+            double filler = bestMax - len;
+            if (filler > 0.5) fillers[s] = filler;
+            fromFallback = to;
+        }
+    }
+
+    /// <summary>Remplisseur invisible en fin de segment multi-dock (longueurs égales).</summary>
+    private Border MakeFiller(double lengthDip, bool horizontal) => new()
+    {
+        Background = TransparentBrush,
+        Width = horizontal ? lengthDip : double.NaN,
+        Height = horizontal ? double.NaN : lengthDip,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+    };
+
+    /// <summary>
+    /// Placement libre (Custom) : chaque icône reçoit sa position ABSOLUE dans le
+    /// Canvas (X le long de la barre depuis son début, Y centré + décalage).
+    /// Sans placement enregistré, l'icône suit le curseur de flux (ordre actuel).
+    /// </summary>
+    private void BuildFreePlacement(List<IconDescriptor> ordered, bool horizontal)
+    {
+        var canvas = _iconsCanvas!;
+        double canvasCross = horizontal ? canvas.ActualHeight : canvas.ActualWidth;
+        double centeredCross = canvasCross > 0
+            ? Math.Max(0, (canvasCross - _iconSize) / 2)
+            : Math.Max(0, (_settings.EffectiveHeightDip - _iconSize) / 2);
+        double cursor = 0;
+        foreach (var descriptor in ordered)
+        {
+            var button = descriptor.Factory();
+            button.Tag = descriptor.Token;
+            button.Margin = new Thickness(0);
+            AttachDrag(button, descriptor.Token);
+            var placement = FindPlacement(descriptor.Token);
+            double along = Math.Max(0, placement?.X ?? cursor);
+            double cross = Math.Max(0, centeredCross + (placement?.Y ?? 0));
+            if (horizontal)
+            {
+                Canvas.SetLeft(button, along);
+                Canvas.SetTop(button, cross);
+            }
+            else
+            {
+                Canvas.SetTop(button, along);
+                Canvas.SetLeft(button, cross);
+            }
+            canvas.Children.Add(button);
+            cursor += _iconSize + 4;
+        }
+    }
+
+    private IconPlacement? FindPlacement(string token) =>
+        (_settings.IconPlacements ?? new List<IconPlacement>()).FirstOrDefault(p =>
+            string.Equals(p.Token, token, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Espace invisible entre deux panneaux multi-docks ; sa position mesurée borne les rectangles du fond canvas.</summary>
+    private Border MakeSegmentSpacer()
+    {
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        var spacer = new Border
+        {
+            Background = TransparentBrush,
+            Width = horizontal ? SegmentGapDip : double.NaN,
+            Height = horizontal ? double.NaN : SegmentGapDip,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        _segmentSpacers.Add(spacer);
+        return spacer;
+    }
+
+    private const double SegmentGapDip = 14;
+
+    private List<IconDescriptor> OrderDescriptors(List<IconDescriptor> descriptors)
+    {
+        var orderIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var order = _settings.IconOrder ?? new List<string>();
+        for (int i = 0; i < order.Count; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(order[i]) && !orderIndex.ContainsKey(order[i]))
+                orderIndex[order[i]] = i;
+        }
+        return descriptors
+            .Select((descriptor, index) => (descriptor, index))
+            .OrderBy(t => orderIndex.TryGetValue(t.descriptor.Token, out int idx) ? idx : int.MaxValue)
+            .ThenBy(t => t.index)
+            .Select(t => t.descriptor)
+            .ToList();
+    }
+
+    private Border MakeSeparator()
+    {
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        return new Border
+        {
+            Background = SeparatorBrush,
+            Margin = new Thickness(6),
+            Width = horizontal ? 1 : double.NaN,
+            Height = horizontal ? double.NaN : 1,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+    }
+
+    private static string PinToken(PinnedTaskbarApp pin) =>
+        "pin:" + RunningWindowTracker.NormalizePath(pin.Path);
+
+    private static string RunToken(RunningWindow window) =>
+        "run:" + RunningWindowTracker.NormalizePath(string.IsNullOrWhiteSpace(window.IconPath) ? window.Title : window.IconPath) +
+        "|" + window.Title;
+
+    private Button MakePinnedButton(PinnedTaskbarApp pin, List<RunningWindow> matches, IntPtr foreground)
+    {
+        bool anyForeground = matches.Any(m => m.Handle == foreground);
+        var button = new Button
+        {
+            Width = _iconSize,
+            Height = _iconSize,
+            Margin = new Thickness(2),
+            Background = anyForeground ? HighlightBrush : TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            ToolTip = matches.Count switch
+            {
+                0 => pin.DisplayName,
+                1 => matches[0].Title,
+                _ => $"{pin.DisplayName} ({matches.Count})",
+            },
+            ContextMenu = MakePinnedMenu(pin, matches),
+        };
+        button.Content = MakeIconBlock(pin.EffectiveTargetPath, pin.Path, pin.DisplayName, matches.Count);
+        button.Click += (_, _) => OnPinnedButtonClick(pin, matches);
+        AttachHover(button, matches);
+        return button;
+    }
+
+    private Button MakeRunningButton(RunningWindow window, IntPtr foreground)
+    {
+        var button = new Button
+        {
+            ToolTip = window.Title,
+            Width = _iconSize,
+            Height = _iconSize,
+            Margin = new Thickness(2),
+            Background = window.Handle == foreground ? HighlightBrush : TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            ContextMenu = MakeRunningMenu(window),
+        };
+        button.Content = MakeIconBlock(window.IconPath, null, window.Title, 1);
+        button.Click += (_, _) =>
+        {
+            if (ConsumeIconClickSuppression()) return;
+            RunningWindowTracker.ActivateOrMinimize(window.Handle);
+        };
+        AttachHover(button, new List<RunningWindow> { window });
+        return button;
+    }
+
+    private void OnPinnedButtonClick(PinnedTaskbarApp pin, List<RunningWindow> matches)
+    {
+        if (ConsumeIconClickSuppression()) return;
+        HidePreviews();
+        if (matches.Count == 0)
+        {
+            LaunchPinned(pin);
+        }
+        else if (matches.Count == 1)
+        {
+            RunningWindowTracker.ActivateOrMinimize(matches[0].Handle);
+        }
+        else
+        {
+            var foreground = RunningWindowTracker.GetForegroundWindowHandle();
+            var target = matches.FirstOrDefault(m => m.Handle == foreground) ?? matches[0];
+            RunningWindowTracker.Activate(target.Handle);
+        }
+    }
+
+    private ContextMenu MakePinnedMenu(PinnedTaskbarApp pin, List<RunningWindow> matches)
+    {
+        var menu = new ContextMenu();
+        var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
+        openItem.Click += (_, _) =>
+        {
+            if (matches.Count > 0) RunningWindowTracker.ActivateOrMinimize(matches[0].Handle);
+            else LaunchPinned(pin);
+        };
+        var unpinItem = new MenuItem { Header = Loc.Get("Taskbar_UnpinApp") };
+        unpinItem.Click += (_, _) => UnpinApp(pin);
+        menu.Items.Add(openItem);
+        menu.Items.Add(unpinItem);
+        return menu;
+    }
+
+    private ContextMenu MakeRunningMenu(RunningWindow window)
+    {
+        var menu = new ContextMenu();
+        if (!string.IsNullOrWhiteSpace(window.IconPath))
+        {
+            var pinItem = new MenuItem { Header = Loc.Get("Taskbar_PinApp") };
+            pinItem.Click += (_, _) => PinWindow(window);
+            menu.Items.Add(pinItem);
+        }
+        var minimizeItem = new MenuItem { Header = Loc.Get("Taskbar_MinimizeWindow") };
+        minimizeItem.Click += (_, _) => RunningWindowTracker.Minimize(window.Handle);
+        var closeItem = new MenuItem { Header = Loc.Get("Taskbar_CloseWindow") };
+        closeItem.Click += (_, _) => RunningWindowTracker.CloseWindow(window.Handle);
+        menu.Items.Add(minimizeItem);
+        menu.Items.Add(closeItem);
+        return menu;
+    }
+
+    private object MakeIconBlock(string? primaryPath, string? fallbackPath, string displayName, int runningCount)
+    {
+        var source = RunningWindowTracker.GetIcon(primaryPath) ?? RunningWindowTracker.GetIcon(fallbackPath);
+        double iconDip = Math.Max(14, _iconSize * 0.55);
+        UIElement iconElement = source is not null
+            ? new Image { Source = source, Width = iconDip, Height = iconDip, Stretch = Stretch.Uniform }
+            : new TextBlock
+            {
+                Text = displayName.Length > 0 ? displayName[..1].ToUpperInvariant() : "?",
+                FontSize = Math.Max(12, _iconSize * 0.4),
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        panel.Children.Add(iconElement);
+        panel.Children.Add(new Border
+        {
+            Height = 3,
+            CornerRadius = new CornerRadius(1.5),
+            Background = IndicatorBrush,
+            Width = runningCount switch { 0 => 8, 1 => 18, _ => 26 },
+            Margin = new Thickness(0, 2, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Opacity = runningCount == 0 ? 0.35 : 1.0,
+        });
+        return panel;
+    }
+
+    // ---------- Glisser-déposer des icônes (Windows, DeskSphere, TaskView, épinglés, fenêtres) ----------
+
+    private void AttachDrag(Button button, string token)
+    {
+        button.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            _suppressIconClick = false; // aucun état résiduel ne doit manger ce clic
+            _dragButton = button;
+            _dragging = false;
+            _dragInsertButtonIndex = -1;
+            _dragStartButtonOrdinal = -1;
+            if (_iconsPanel is not null)
+            {
+                int ordinal = -1;
+                foreach (var child in _iconsPanel.Children)
+                {
+                    if (child is not Button) continue;
+                    ordinal++;
+                    if (ReferenceEquals(child, button)) { _dragStartButtonOrdinal = ordinal; break; }
+                }
+            }
+            try { _dragStartWindowPoint = e.GetPosition(this); }
+            catch { _dragStartWindowPoint = new Point(0, 0); }
+            try { button.CaptureMouse(); } catch { /* capture déjà prise par ButtonBase */ }
+        };
+    }
+
+    private void OnIconDragMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_dragButton is null || _iconsPanel is null) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            CancelDragVisuals(restoreFreePosition: true);
+            _dragButton = null;
+            _dragging = false;
+            return;
+        }
+
+        Point windowPoint = e.GetPosition(this);
+        if (!_dragging)
+        {
+            double dx = windowPoint.X - _dragStartWindowPoint.X;
+            double dy = windowPoint.Y - _dragStartWindowPoint.Y;
+            if (Math.Sqrt((dx * dx) + (dy * dy)) < 6) return;
+            _dragging = true;
+            CancelPendingPreview();
+            HidePreviews();
+            CloseTrayFlyout();
+            _dragButton.Opacity = 0.45;
+            Panel.SetZIndex(_dragButton, 10);
+            if (_dragStartButtonOrdinal < 0) _dragStartButtonOrdinal = ButtonOrdinalOf(_dragButton);
+            if (_settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
+            {
+                // Point de départ absolu dans le Canvas (base du déplacement libre).
+                try
+                {
+                    Point origin = _dragButton.TranslatePoint(new Point(0, 0), _iconsCanvas);
+                    _dragStartCanvasX = origin.X;
+                    _dragStartCanvasY = origin.Y;
+                }
+                catch { _dragStartCanvasX = 0; _dragStartCanvasY = 0; }
+            }
+            FileLog.Write("taskbar", $"Drag démarré : {_dragButton.Tag}");
+        }
+
+        var panel = _iconsPanel;
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+
+        // Le bouton dragué suit le curseur le long de l'axe (transform local, layout inchangé).
+        double axisDelta = horizontal
+            ? windowPoint.X - _dragStartWindowPoint.X
+            : windowPoint.Y - _dragStartWindowPoint.Y;
+        if (_settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
+        {
+            // Placement libre : le bouton est déplacé en ABSOLU dans le Canvas
+            // (position de départ + delta curseur, bornée au conteneur) — il
+            // reste exactement où on le dépose, sans flux ni réordonnancement.
+            double dx = windowPoint.X - _dragStartWindowPoint.X;
+            double dy = windowPoint.Y - _dragStartWindowPoint.Y;
+            double canvasAlong = horizontal ? _iconsCanvas.ActualWidth : _iconsCanvas.ActualHeight;
+            double canvasCross = horizontal ? _iconsCanvas.ActualHeight : _iconsCanvas.ActualWidth;
+            double along = Math.Clamp((horizontal ? _dragStartCanvasX : _dragStartCanvasY) + (horizontal ? dx : dy),
+                0, Math.Max(0, canvasAlong - _iconSize));
+            double cross = Math.Clamp((horizontal ? _dragStartCanvasY : _dragStartCanvasX) + (horizontal ? dy : dx),
+                0, Math.Max(0, canvasCross - _iconSize));
+            if (horizontal)
+            {
+                Canvas.SetLeft(_dragButton, along);
+                Canvas.SetTop(_dragButton, cross);
+            }
+            else
+            {
+                Canvas.SetTop(_dragButton, along);
+                Canvas.SetLeft(_dragButton, cross);
+            }
+            return;
+        }
+        _dragButton.RenderTransform = new TranslateTransform(horizontal ? axisDelta : 0, horizontal ? 0 : axisDelta);
+
+        // Index d'insertion = premier bouton (hors dragué) dont le centre est après le curseur.
+        Point panelPoint = e.GetPosition(panel);
+        double axisPos = horizontal ? panelPoint.X : panelPoint.Y;
+        int buttonCount = 0;
+        int insertButtonIndex = int.MaxValue;
+        int ordinal = -1;
+        foreach (var child in panel.Children)
+        {
+            if (child is not Button) continue;
+            ordinal++;
+            buttonCount++;
+            if (ReferenceEquals(child, _dragButton)) continue;
+            if (child is not FrameworkElement sibling || sibling.ActualWidth <= 0) continue;
+            Point origin = sibling.TranslatePoint(new Point(0, 0), panel);
+            double center = horizontal
+                ? origin.X + (sibling.ActualWidth / 2)
+                : origin.Y + (sibling.ActualHeight / 2);
+            if (axisPos < center) { insertButtonIndex = ordinal; break; }
+        }
+        if (insertButtonIndex == int.MaxValue) insertButtonIndex = buttonCount;
+        _dragInsertButtonIndex = insertButtonIndex;
+
+        UpdateDragMarker(panel, horizontal, insertButtonIndex);
+    }
+
+    private int ButtonOrdinalOf(Button button)
+    {
+        if (_iconsPanel is null) return -1;
+        int ordinal = -1;
+        foreach (var child in _iconsPanel.Children)
+        {
+            if (child is not Button sibling) continue;
+            ordinal++;
+            if (ReferenceEquals(sibling, button)) return ordinal;
+        }
+        return -1;
+    }
+
+    private void UpdateDragMarker(Panel panel, bool horizontal, int insertButtonIndex)
+    {
+        try
+        {
+            var layer = AdornerLayer.GetAdornerLayer(panel);
+            if (layer is null) return;
+            if (_dragMarker is null || _dragMarker.AdornedElement != panel)
+            {
+                _dragMarker = new DragMarkerAdorner(panel, horizontal);
+                layer.Add(_dragMarker);
+            }
+
+            // X/Y du marqueur : centre de l'espace entre le bouton précédent et le bouton cible.
+            double axisPos;
+            var buttons = panel.Children.OfType<Button>().ToList();
+            int target = Math.Clamp(insertButtonIndex, 0, buttons.Count);
+            if (target >= buttons.Count)
+            {
+                var last = buttons[^1];
+                Point origin = last.TranslatePoint(new Point(0, 0), panel);
+                axisPos = horizontal ? origin.X + last.ActualWidth + 3 : origin.Y + last.ActualHeight + 3;
+            }
+            else
+            {
+                var next = buttons[target];
+                Point origin = next.TranslatePoint(new Point(0, 0), panel);
+                axisPos = (horizontal ? origin.X : origin.Y) - 3;
+            }
+            _dragMarker.AxisPosition = axisPos;
+            _dragMarker.InvalidateVisual();
+        }
+        catch { /* marqueur seulement visuel : ne jamais bloquer le drag */ }
+    }
+
+    private void CancelDragVisuals(bool restoreFreePosition = false)
+    {
+        if (_dragMarker is not null)
+        {
+            try { AdornerLayer.GetAdornerLayer(_dragMarker.AdornedElement)?.Remove(_dragMarker); } catch { /* déjà retiré */ }
+            _dragMarker = null;
+        }
+        if (_dragButton is not null)
+        {
+            _dragButton.RenderTransform = null;
+            _dragButton.Opacity = 1.0;
+            Panel.SetZIndex(_dragButton, 0);
+            if (restoreFreePosition && _settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
+            {
+                // Geste annulé en placement libre : l'icône revient à sa place de départ.
+                try
+                {
+                    Canvas.SetLeft(_dragButton, _dragStartCanvasX);
+                    Canvas.SetTop(_dragButton, _dragStartCanvasY);
+                }
+                catch { /* position seulement */ }
+            }
+        }
+    }
+
+    /// <summary>Trait vertical/horizontal d'insertion dessiné sur le panneau pendant le drag.</summary>
+    private sealed class DragMarkerAdorner : Adorner
+    {
+        private readonly bool _horizontal;
+        public double AxisPosition { get; set; }
+
+        public DragMarkerAdorner(UIElement adorned, bool horizontal)
+            : base(adorned)
+        {
+            _horizontal = horizontal;
+            IsHitTestVisible = false;
+        }
+
+        protected override void OnRender(DrawingContext drawingContext)
+        {
+            base.OnRender(drawingContext);
+            var element = AdornedElement as FrameworkElement;
+            double length = element is null ? 0 : (_horizontal ? element.ActualHeight : element.ActualWidth);
+            if (length <= 0) return;
+            var brush = new SolidColorBrush(Color.FromRgb(0x7F, 0xDB, 0xFF));
+            brush.Freeze();
+            var rect = _horizontal
+                ? new Rect(AxisPosition - 1.5, 2, 3, length - 4)
+                : new Rect(2, AxisPosition - 1.5, length - 4, 3);
+            drawingContext.DrawRoundedRectangle(brush, null, rect, 1.5, 1.5);
+        }
+    }
+
+    private void OnIconDragMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_dragButton is null) return;
+        var button = _dragButton;
+        bool wasDragging = _dragging;
+        int insertButtonIndex = _dragInsertButtonIndex;
+        int startOrdinal = _dragStartButtonOrdinal;
+        CancelDragVisuals();
+        _dragButton = null;
+        _dragging = false;
+        _dragInsertButtonIndex = -1;
+        // Clic simple (pas de drag) : ne surtout pas relâcher la capture ici.
+        // Cet handler Preview (tunnel) tourne AVANT ButtonBase.MouseLeftButtonUp :
+        // ReleaseMouseCapture prématuré => ButtonBase ne lève jamais Click =>
+        // aucune icône ne lançait/activait quoi que ce soit.
+        if (!wasDragging) return;
+
+        // Drag confirmé : fin de geste, aucun Click ne doit suivre (Handled en
+        // tunnel suffit ; surtout pas de drapeau _suppressIconClick qui
+        // consommerait le prochain clic légitime).
+        try { button.ReleaseMouseCapture(); } catch { /* capture déjà relâchée */ }
+        e.Handled = true;
+
+        if (button.Tag is not string draggedToken) return;
+
+        // Alignement Custom : pas de réordonnancement — la position ABSOLUE de
+        // dépôt dans le Canvas est mémorisée pour ce jeton (seule à gauche OK).
+        if (_settings.Alignment == TaskbarAlignment.Custom)
+        {
+            PersistPlacement(draggedToken, button);
+            return;
+        }
+
+        // Ordre final : jetons actuels du panneau (jamais réordonné pendant le drag),
+        // jeton dragué retiré puis réinséré à la position visée par le marqueur.
+        if (_iconsPanel is null) return;
+        var tokens = _iconsPanel.Children.OfType<Button>()
+            .Select(b => b.Tag as string)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t!)
+            .ToList();
+        tokens.RemoveAll(t => string.Equals(t, draggedToken, StringComparison.OrdinalIgnoreCase));
+        int finalIndex = insertButtonIndex < 0 || startOrdinal < 0
+            ? tokens.Count
+            : (insertButtonIndex > startOrdinal ? insertButtonIndex - 1 : insertButtonIndex);
+        finalIndex = Math.Clamp(finalIndex, 0, tokens.Count);
+        tokens.Insert(finalIndex, draggedToken);
+        FileLog.Write("taskbar", $"Drag terminé : {draggedToken} indexFinal={finalIndex}");
+        PersistIconOrder(tokens);
+    }
+
+    private void PersistIconOrder(List<string> tokens)
+    {
+        if (tokens.Count == 0) return;
+
+        _settings.IconOrder = tokens;
+
+        // L'ordre des épinglés suit le sous-ensemble « pin:… » du nouvel ordre.
+        var pinsByToken = new Dictionary<string, PinnedTaskbarApp>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pin in _settings.PinnedApps) pinsByToken[PinToken(pin)] = pin;
+        var orderedPins = new List<PinnedTaskbarApp>();
+        foreach (string token in tokens)
+        {
+            if (pinsByToken.TryGetValue(token, out var pin) && !orderedPins.Contains(pin))
+                orderedPins.Add(pin);
+        }
+        foreach (var pin in _settings.PinnedApps)
+        {
+            if (!orderedPins.Contains(pin)) orderedPins.Add(pin);
+        }
+        _settings.PinnedApps = orderedPins;
+
+        try { PinnedAppsChanged?.Invoke(); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Persistance de l'ordre des icônes échouée : {ex.Message}"); }
+        RefreshRunningWindows(force: true);
+    }
+
+    /// <summary>
+    /// Mémorise la position libre d'une icône (alignement Custom) : position
+    /// ABSOLUE actuelle du bouton dans le Canvas (X le long de la barre depuis
+    /// son début, Y par rapport au centrage dans l'épaisseur).
+    /// </summary>
+    private void PersistPlacement(string token, Button button)
+    {
+        if (_iconsCanvas is null) return;
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        double left = Canvas.GetLeft(button);
+        double top = Canvas.GetTop(button);
+        if (double.IsNaN(left) || double.IsNaN(top))
+        {
+            try
+            {
+                Point origin = button.TranslatePoint(new Point(0, 0), _iconsCanvas);
+                if (double.IsNaN(left)) left = origin.X;
+                if (double.IsNaN(top)) top = origin.Y;
+            }
+            catch { return; }
+        }
+        double canvasCross = horizontal ? _iconsCanvas.ActualHeight : _iconsCanvas.ActualWidth;
+        double centeredCross = canvasCross > 0
+            ? Math.Max(0, (canvasCross - _iconSize) / 2)
+            : Math.Max(0, (_settings.EffectiveHeightDip - _iconSize) / 2);
+
+        _settings.IconPlacements ??= new List<IconPlacement>();
+        var placement = _settings.IconPlacements.FirstOrDefault(p =>
+            string.Equals(p.Token, token, StringComparison.OrdinalIgnoreCase));
+        if (placement is null)
+        {
+            placement = new IconPlacement { Token = token };
+            _settings.IconPlacements.Add(placement);
+        }
+        placement.X = Math.Clamp(horizontal ? left : top, 0, 10000);
+        placement.Y = Math.Clamp((horizontal ? top : left) - centeredCross, -200, 200);
+        FileLog.Write("taskbar", $"Placement libre : {token} X={placement.X:0} Y={placement.Y:0}");
+
+        try { PinnedAppsChanged?.Invoke(); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Persistance du placement échouée : {ex.Message}"); }
+        RefreshRunningWindows(force: true);
+    }
+
+    /// <summary>Après un drag, le Click du bouton sous-jacent doit être ignoré une fois.</summary>
+    private bool ConsumeIconClickSuppression()
+    {
+        if (!_suppressIconClick) return false;
+        _suppressIconClick = false;
+        return true;
+    }
+
+    // ---------- Aperçus DWM au survol ----------
+
+    private void AttachHover(Button button, List<RunningWindow> windows)
+    {
+        button.MouseEnter += (_, _) => SchedulePreview(windows, button);
+        // MouseMove en filet de sécurité : les boutons sont reconstruits à chaque
+        // changement de fenêtres, le MouseEnter initial peut alors être manqué.
+        button.MouseMove += (_, _) =>
+        {
+            if (_pendingPreviewAnchor != button && _currentPreviewAnchor != button)
+                SchedulePreview(windows, button);
+        };
+        button.MouseLeave += (_, _) =>
+        {
+            // Les boutons sont reconstruits à chaque changement de fenêtres : un
+            // MouseLeave peut arriver alors que le curseur est toujours sur la barre
+            // (nouveau bouton sous le curseur). Dans ce cas, ne rien annuler.
+            Point pos = Mouse.GetPosition(this);
+            if (pos.X >= -4 && pos.Y >= -4 && pos.X <= ActualWidth + 4 && pos.Y <= ActualHeight + 4)
+                return;
+            CancelPendingPreview();
+            if (_previews.Count > 0) _previewHideTimer.Start();
+        };
+    }
+
+    private void SchedulePreview(List<RunningWindow> windows, Button button)
+    {
+        if (_dragging || _dragButton is not null || windows.Count == 0) return;
+        _previewHideTimer.Stop();
+        HidePreviews();
+        _pendingPreviewWindows = windows;
+        _pendingPreviewAnchor = button;
+        _previewTimer.Stop();
+        _previewTimer.Start();
+        FileLog.Write("taskbar", $"Aperçu programmé pour {windows.Count} fenêtre(s) ({windows[0].Title})");
+    }
+
+    private void CancelPendingPreview()
+    {
+        _previewTimer.Stop();
+        _pendingPreviewWindows = null;
+        _pendingPreviewAnchor = null;
+    }
+
+    private void ShowPendingPreview()
+    {
+        if (_pendingPreviewWindows is { Count: > 0 } && _pendingPreviewAnchor is not null)
+        {
+            ShowPreview(_pendingPreviewWindows, _pendingPreviewAnchor);
+        }
+        _pendingPreviewWindows = null;
+        _pendingPreviewAnchor = null;
+    }
+
+    private void ShowPreview(List<RunningWindow> windows, Button anchor)
+    {
+        HidePreviews();
+        if (!anchor.IsLoaded || anchor.ActualWidth <= 0) return;
+        _currentPreviewAnchor = anchor;
+
+        Point originPhysical;
+        try { originPhysical = anchor.PointToScreen(new Point(0, 0)); }
+        catch { return; }
+
+        // PointToScreen donne des pixels physiques ; tout le reste (ActualWidth,
+        // Window.Left/Top) est en DIP : convertir une fois ici, sinon l'aperçu est
+        // décalé dès que l'échelle écran != 100 %.
+        double scale = GetScreenScale();
+        double originX = originPhysical.X / scale;
+        double originY = originPhysical.Y / scale;
+
+        double anchorCenterX = originX + (anchor.ActualWidth / 2);
+        double anchorCenterY = originY + (anchor.ActualHeight / 2);
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        int count = windows.Count;
+
+        // Taille de chaque carte selon le ratio de sa fenêtre source (Chrome plein
+        // écran 16:9 n'est plus étiré dans une carte fixe, et la carte reste centrée
+        // sur le centre exact du bouton, bornée au moniteur de la barre).
+        var sizes = windows
+            .Select(w => ThumbnailPreviewWindow.ComputeSizeForSource(w.Handle, PreviewWidthDip, PreviewHeightDip))
+            .ToList();
+        double totalWidth = sizes.Sum(s => s.Width) + ((count - 1) * PreviewGapDip);
+        double totalHeight = sizes.Sum(s => s.Height) + ((count - 1) * PreviewGapDip);
+
+        double startX;
+        double startY;
+        if (horizontal)
+        {
+            startX = ClampToMonitor(anchorCenterX - (totalWidth / 2), totalWidth, horizontalAxis: true, scale);
+            startY = 0; // calculé par aperçu : bords inférieurs alignés près de la barre
+        }
+        else
+        {
+            startY = ClampToMonitor(anchorCenterY - (totalHeight / 2), totalHeight, horizontalAxis: false, scale);
+            startX = 0; // calculé par aperçu
+        }
+
+        double cursorAlong = horizontal ? startX : startY;
+        for (int i = 0; i < count; i++)
+        {
+            var windowInfo = windows[i];
+            var (previewWidth, previewHeight) = sizes[i];
+            var preview = new ThumbnailPreviewWindow(windowInfo.Handle, windowInfo.Title, previewWidth, previewHeight);
+            double left, top;
+            if (horizontal)
+            {
+                left = cursorAlong;
+                top = _settings.Position == TaskbarPosition.Bottom
+                    ? originY - previewHeight - 10
+                    : originY + anchor.ActualHeight + 10;
+            }
+            else
+            {
+                top = cursorAlong;
+                left = _settings.Position == TaskbarPosition.Left
+                    ? originX + anchor.ActualWidth + 10
+                    : originX - previewWidth - 10;
+            }
+            cursorAlong += (horizontal ? previewWidth : previewHeight) + PreviewGapDip;
+            preview.MouseEnter += (_, _) =>
+            {
+                _isPointerOverPreview = true;
+                _previewHideTimer.Stop();
+            };
+            preview.MouseLeave += (_, _) =>
+            {
+                _isPointerOverPreview = false;
+                if (_previews.Count > 0) _previewHideTimer.Start();
+            };
+            preview.MouseLeftButtonDown += (_, _) =>
+            {
+                RunningWindowTracker.Activate(windowInfo.Handle);
+                HidePreviews();
+            };
+            preview.ShowAt(left, top);
+            _previews.Add(preview);
+            FileLog.Write("taskbar", $"Aperçu « {windowInfo.Title} » affiché en DIP ({left:0},{top:0}) échelle={scale:0.00} thumbnail={(preview.ThumbnailHandle != IntPtr.Zero ? "OK" : "absente")}");
+        }
+    }
+
+    /// <summary>Borne le départ de l'aperçu au rectangle du moniteur hôte (DIP), pas à l'écran virtuel global (DPI mixtes).</summary>
+    private double ClampToMonitor(double value, double size, bool horizontalAxis, double scale)
+    {
+        double minDip = (horizontalAxis ? _monitorPx.Left : _monitorPx.Top) / scale;
+        double monitorSizeDip = (horizontalAxis ? _monitorPx.Width : _monitorPx.Height) / scale;
+        double max = minDip + monitorSizeDip - size;
+        if (max < minDip) return minDip;
+        return Math.Min(Math.Max(value, minDip), max);
+    }
+
+    private void HidePreviews()
+    {
+        foreach (var preview in _previews) preview.Dispose();
+        _previews.Clear();
+        _isPointerOverPreview = false;
+        _currentPreviewAnchor = null;
+    }
+
+    /// <summary>Échelle DIP→pixels physiques du moniteur de cette barre (1 si inconnue).</summary>
+    private double GetScreenScale()
+    {
+        try
+        {
+            var source = PresentationSource.FromVisual(this);
+            double scale = source?.CompositionTarget?.TransformToDevice.M11 ?? 0;
+            if (scale > 0) return scale;
+        }
+        catch { /* repli sur l'échelle du moniteur fournie par l'hôte */ }
+        return _monitorScale > 0 ? _monitorScale : 1.0;
+    }
+
+    private bool MatchesPinned(PinnedTaskbarApp pin, RunningWindow window)
+    {
+        if (string.IsNullOrWhiteSpace(window.IconPath)) return false;
+        string target = ResolveEffectiveTarget(pin);
+        string normalizedTarget = RunningWindowTracker.NormalizePath(target);
+        string normalizedWindow = RunningWindowTracker.NormalizePath(window.IconPath);
+        if (string.Equals(normalizedTarget, normalizedWindow, StringComparison.OrdinalIgnoreCase)) return true;
+
+        string? targetFile = System.IO.Path.GetFileName(normalizedTarget);
+        string? windowFile = System.IO.Path.GetFileName(normalizedWindow);
+        return !string.IsNullOrWhiteSpace(targetFile) &&
+               string.Equals(targetFile, windowFile, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string ResolveEffectiveTarget(PinnedTaskbarApp pin)
+    {
+        if (!string.IsNullOrWhiteSpace(pin.TargetPath)) return pin.TargetPath;
+        if (string.Equals(System.IO.Path.GetExtension(pin.Path), ".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_resolvedTargets.TryGetValue(pin.Path, out string? cached)) return cached;
+            string resolved = pin.Path;
+            if (ShortcutResolver.TryResolve(pin.Path, out string target, out _, out _) && target.Length > 0)
+            {
+                resolved = target;
+                pin.TargetPath = target;
+            }
+            _resolvedTargets[pin.Path] = resolved;
+            return resolved;
+        }
+        return pin.EffectiveTargetPath;
+    }
+
+    private void PinWindow(RunningWindow window)
+    {
+        string path = window.IconPath ?? "";
+        if (string.IsNullOrWhiteSpace(path)) return;
+        string normalized = RunningWindowTracker.NormalizePath(path);
+        bool already = _settings.PinnedApps.Any(p =>
+            string.Equals(RunningWindowTracker.NormalizePath(p.EffectiveTargetPath), normalized, StringComparison.OrdinalIgnoreCase));
+        if (already) return;
+
+        string displayName = System.IO.Path.GetFileNameWithoutExtension(path);
+        if (string.IsNullOrWhiteSpace(displayName)) displayName = window.Title;
+        _settings.PinnedApps.Add(new PinnedTaskbarApp { Path = path, DisplayName = displayName });
+        NotifyPinnedAppsChanged();
+    }
+
+    private void UnpinApp(PinnedTaskbarApp pin)
+    {
+        _settings.PinnedApps.Remove(pin);
+        NotifyPinnedAppsChanged();
+    }
+
+    private void NotifyPinnedAppsChanged()
+    {
+        try { PinnedAppsChanged?.Invoke(); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Mise à jour des épinglages depuis la barre échouée : {ex.Message}"); }
+        RefreshRunningWindows(force: true);
+    }
+
+    private void LaunchPinned(PinnedTaskbarApp pin)
+    {
+        try
+        {
+            string arguments = "";
+            string workingDirectory = "";
+            if (string.Equals(System.IO.Path.GetExtension(pin.Path), ".lnk", StringComparison.OrdinalIgnoreCase) &&
+                ShortcutResolver.TryResolve(pin.Path, out _, out arguments, out workingDirectory))
+            {
+                // Le .lnk reste lancé via le shell (il porte arguments et répertoire) ;
+                // la résolution sert surtout au rapprochement avec les fenêtres ouvertes.
+            }
+            if (string.IsNullOrWhiteSpace(workingDirectory))
+            {
+                string? dir = System.IO.Path.GetDirectoryName(pin.EffectiveTargetPath);
+                if (!string.IsNullOrWhiteSpace(dir)) workingDirectory = dir;
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = pin.Path,
+                Arguments = arguments,
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Lancement de « {pin.Path} » échoué : {ex.Message}");
+        }
+    }
+
+    // ---------- Layout ----------
+
+    private void RebuildLayout()
+    {
+        HidePreviews();
+        CloseTrayFlyout();
+        ContentGrid.Children.Clear();
+        ContentGrid.RowDefinitions.Clear();
+        ContentGrid.ColumnDefinitions.Clear();
+
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+
+        // Panneau unique : bouton Windows, DeskSphere, Affichage des tâches,
+        // épinglés et fenêtres ouvertes vivent ensemble et se glissent-déposent.
+        // Alignement Custom : Canvas à positions absolues (aucun flux, aucune
+        // ScrollViewer) — l'icône reste exactement où on la dépose, seule à
+        // gauche si on veut. Left/Center : flux classique dans ScrollViewer.
+        bool freePlacement = _settings.Alignment == TaskbarAlignment.Custom;
+        _iconsCanvas = null;
+        FrameworkElement iconsContainer;
+        if (freePlacement)
+        {
+            _iconsCanvas = new Canvas
+            {
+                VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            _iconsPanel = _iconsCanvas;
+            iconsContainer = _iconsCanvas;
+        }
+        else
+        {
+            _iconsPanel = new StackPanel
+            {
+                Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = horizontal ? HorizontalAlignment.Left : HorizontalAlignment.Center,
+            };
+            iconsContainer = _iconsPanel;
+        }
+        _trayPanel = new StackPanel
+        {
+            Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+        };
+
+        if (!freePlacement)
+        {
+            bool centered = _settings.Alignment == TaskbarAlignment.Center;
+            var inner = new StackPanel
+            {
+                Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical,
+                VerticalAlignment = horizontal
+                    ? VerticalAlignment.Center
+                    : (centered ? VerticalAlignment.Center : VerticalAlignment.Top),
+                HorizontalAlignment = horizontal
+                    ? (centered ? HorizontalAlignment.Center : HorizontalAlignment.Left)
+                    : HorizontalAlignment.Center,
+            };
+            inner.Children.Add(_iconsPanel);
+
+            var scroller = new ScrollViewer
+            {
+                Content = inner,
+                HorizontalScrollBarVisibility = horizontal ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = horizontal ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            iconsContainer = scroller;
+        }
+        _clock = new TextBlock
+        {
+            Foreground = Brushes.White,
+            FontSize = 11.5,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            Margin = new Thickness(6, 0, 6, 0),
+        };
+        _clock.MouseLeftButtonDown += (_, _) =>
+        {
+            // L'horloge native ouvre le centre de notifications / calendrier.
+            try { NativeTrayService.InvokeClock(_monitorPx); } catch { /* UIA indisponible */ }
+        };
+
+        if (horizontal)
+        {
+            ContentGrid.Margin = new Thickness(8, 2, 8, 2);
+            ContentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(iconsContainer, 0);
+            ContentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(_trayPanel, 1);
+            ContentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(_clock, 2);
+            ContentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        }
+        else
+        {
+            ContentGrid.Margin = new Thickness(2, 8, 2, 8);
+            ContentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            Grid.SetRow(iconsContainer, 0);
+            ContentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(_trayPanel, 1);
+            ContentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(_clock, 2);
+            ContentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+
+        ContentGrid.Children.Add(iconsContainer);
+        ContentGrid.Children.Add(_trayPanel);
+        ContentGrid.Children.Add(_clock);
+        UpdateClock();
+    }
+
+    /// <summary>Bouton Windows : ouvre le vrai menu Démarrer natif (appui sur la touche Win).</summary>
+    private Button MakeWindowsButton()
+    {
+        double logoDip = Math.Max(14, _iconSize * 0.5);
+        var logo = new Grid { Width = logoDip, Height = logoDip };
+        var brush = Freeze(new SolidColorBrush(Color.FromRgb(0xF0, 0xF3, 0xFA)));
+        for (int row = 0; row < 2; row++)
+        {
+            for (int col = 0; col < 2; col++)
+            {
+                var pane = new Border
+                {
+                    Width = (logoDip - 2) / 2,
+                    Height = (logoDip - 2) / 2,
+                    Background = brush,
+                    CornerRadius = new CornerRadius(1),
+                    HorizontalAlignment = col == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+                    VerticalAlignment = row == 0 ? VerticalAlignment.Top : VerticalAlignment.Bottom,
+                };
+                logo.Children.Add(pane);
+            }
+        }
+
+        var button = new Button
+        {
+            Width = _iconSize,
+            Height = _iconSize,
+            Margin = new Thickness(2),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Content = logo,
+            ToolTip = Loc.Get("Taskbar_WindowsTooltip"),
+        };
+        button.Click += (_, _) =>
+        {
+            if (ConsumeIconClickSuppression()) return;
+            try { SystemInput.OpenStartMenu(); }
+            catch (Exception ex) { FileLog.Write("taskbar", $"Menu Démarrer échoué : {ex.Message}"); }
+        };
+        return button;
+    }
+
+    private Button MakeStartButton()
+    {
+        var button = new Button
+        {
+            Width = _iconSize,
+            Height = _iconSize,
+            Margin = new Thickness(2),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ToolTip = Loc.Get("Taskbar_StartTooltip"),
+        };
+        try
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.UriSource = new Uri("pack://application:,,,/Resources/icon.png");
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.EndInit();
+            image.Freeze();
+            double startDip = Math.Max(16, _iconSize * 0.64);
+            button.Content = new Image { Source = image, Width = startDip, Height = startDip, Stretch = Stretch.Uniform };
+        }
+        catch { /* visuel de repli : bouton vide (l'hôte affiche quand même la barre) */ }
+
+        button.Click += (_, _) =>
+        {
+            if (ConsumeIconClickSuppression()) return;
+            StartRequested?.Invoke();
+        };
+        return button;
+    }
+
+    private Button MakeTaskViewButton()
+    {
+        double tvDip = Math.Max(16, _iconSize * 0.55);
+        var icon = new Grid { Width = tvDip, Height = tvDip };
+        var back = new Border
+        {
+            Width = tvDip * 0.62,
+            Height = tvDip * 0.62,
+            BorderBrush = Brushes.White,
+            BorderThickness = new Thickness(1.5),
+            Background = Brushes.Transparent,
+            CornerRadius = new CornerRadius(2),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        var front = new Border
+        {
+            Width = tvDip * 0.62,
+            Height = tvDip * 0.62,
+            BorderBrush = Brushes.White,
+            BorderThickness = new Thickness(1.5),
+            Background = Freeze(new SolidColorBrush(Color.FromArgb(150, 255, 255, 255))),
+            CornerRadius = new CornerRadius(2),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        icon.Children.Add(back);
+        icon.Children.Add(front);
+
+        var button = new Button
+        {
+            Width = _iconSize,
+            Height = _iconSize,
+            Margin = new Thickness(2),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Content = icon,
+            ToolTip = Loc.Get("Taskbar_TaskViewTooltip"),
+        };
+        button.Click += (_, _) =>
+        {
+            if (ConsumeIconClickSuppression()) return;
+            try { SystemInput.OpenTaskView(); }
+            catch (Exception ex) { FileLog.Write("taskbar", $"Affichage des tâches échoué : {ex.Message}"); }
+        };
+        return button;
+    }
+
+    // ---------- Zone de notification intégrée (vrais boutons dans la barre + flyouts DeskSphere) ----------
+
+    /// <summary>Reconstruit les boutons tray intégrés si la signature a changé (appelé par l'hôte et le timer).</summary>
+    public void RefreshTrayIcons()
+    {
+        if (_trayPanel is null || !_hasMonitorContext) return;
+        // Barre native cachée : sa source UIA/DWM est cloaked et hors écran, chaque
+        // requête y expire (~60 s) et fige l'UI. Les boutons déjà construits
+        // (icônes capturées avant le masquage) restent en place et fonctionnels.
+        if (_nativeHidden && _trayPanel.Children.Count > 0) return;
+
+        IReadOnlyList<TrayButtonInfo> buttons;
+        try { buttons = NativeTrayService.GetButtons(_monitorPx); }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Énumération tray échouée : {ex.Message}");
+            return;
+        }
+
+        string signature = string.Join("|", buttons.Select(b => $"{b.ClassName}:{b.Name}@{b.PhysicalRect.Left},{b.PhysicalRect.Top}"));
+        if (signature == _traySignature) return;
+        _traySignature = signature;
+
+        _trayPanel.Children.Clear();
+        _trayPanel.Visibility = buttons.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (buttons.Count == 0)
+        {
+            CloseTrayFlyout();
+            return;
+        }
+
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        double crossSize = Math.Min(44, Math.Max(32, _settings.EffectiveHeightDip - 10));
+
+        // Icônes affichées dans de vrais boutons de la barre — aucune fenêtre
+        // superposée en permanence. Sources, par ordre : PrintWindow hors écran
+        // (noir sur la surface XAML de Windows 11, repli ci-dessous), cache de
+        // bitmaps capturés via miniatures DWM transitoires photographiées puis
+        // fermées (CaptureTrayIconsAsync), glyphe textuel en dernier recours.
+        BitmapSource? trayBitmap = null;
+        IntPtr trayWindow = buttons[0].SourceHandle;
+        if (trayWindow != IntPtr.Zero)
+            trayBitmap = TrayIconCapture.CaptureTrayWindow(trayWindow);
+
+        var pendingCapture = new List<(Button Button, TrayButtonInfo Info, string Key)>();
+
+        foreach (var trayButton in buttons)
+        {
+            double alongDip = Math.Clamp(trayButton.PhysicalRect.Width / _monitorScale, 28, 44);
+            var button = new Button
+            {
+                Width = horizontal ? alongDip : crossSize,
+                Height = horizontal ? crossSize : alongDip,
+                Margin = new Thickness(1),
+                Background = TransparentBrush,
+                BorderThickness = new Thickness(0),
+                Focusable = false,
+                ToolTip = trayButton.Name,
+            };
+
+            string cacheKey = TrayIconCacheKey(trayButton);
+            BitmapSource? icon = null;
+            if (trayBitmap is not null)
+            {
+                icon = TrayIconCapture.Crop(trayBitmap, trayButton.PhysicalRect, trayButton.SourceHandle);
+            }
+            else if (_trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
+            {
+                icon = cachedIcon;
+            }
+            else
+            {
+                pendingCapture.Add((button, trayButton, cacheKey));
+            }
+
+            button.Content = icon is not null
+                ? new Image { Source = icon, Width = 24, Height = 24, Stretch = Stretch.Uniform }
+                : new TextBlock
+                {
+                    Text = FallbackGlyph(trayButton),
+                    FontSize = 15,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+
+            var captured = trayButton;
+            var kind = ClassifyTrayButton(captured);
+            button.Click += (_, _) => OnTrayButtonLeft(captured, kind, button);
+            button.MouseRightButtonDown += (_, _) => SyntheticTrayClick(captured, rightButton: true);
+            _trayPanel.Children.Add(button);
+        }
+
+        if (pendingCapture.Count > 0)
+        {
+            var pending = pendingCapture;
+            Dispatcher.BeginInvoke(new Action(() => CaptureTrayIconsAsync(pending)), DispatcherPriority.Loaded);
+        }
+    }
+
+    private static string TrayIconCacheKey(TrayButtonInfo button)
+    {
+        // Les chiffres varient sans changer l'icône (volume « 77 % »…) : les retirer.
+        var name = new string((button.Name ?? "").Where(c => !char.IsDigit(c)).ToArray());
+        return $"{button.ClassName}|{name}|{button.PhysicalRect.Width}x{button.PhysicalRect.Height}";
+    }
+
+    /// <summary>
+    /// Capture les icônes tray manquantes : une miniature DWM du bouton natif est
+    /// affichée une fraction de seconde exactement à la place du bouton DeskSphere,
+    /// photographiée (BitBlt), puis fermée et remplacée par le bitmap dans le bouton.
+    /// État final : boutons intégrés, aucune fenêtre superposée.
+    /// </summary>
+    private async void CaptureTrayIconsAsync(List<(Button Button, TrayButtonInfo Info, string Key)> pending)
+    {
+        try
+        {
+            foreach (var (button, info, key) in pending)
+            {
+                if (!IsVisible)
+                {
+                    _traySignature = "\0not-built";
+                    return;
+                }
+                if (button.Parent != _trayPanel || !button.IsLoaded || button.ActualWidth <= 0) continue;
+
+                double scale = GetScreenScale();
+                Rect dipRect;
+                try { dipRect = GetElementScreenDipRect(button); }
+                catch { continue; }
+
+                var rel = info.SourceRectRelative;
+                var clone = new ThumbnailPreviewWindow(
+                    info.SourceHandle, info.Name, dipRect.Width, dipRect.Height,
+                    trayMode: true, rel.Left, rel.Top, rel.Right, rel.Bottom, FallbackGlyph(info))
+                {
+                    Background = OpaqueBarBrush(),
+                };
+                try
+                {
+                    clone.ShowAt(dipRect.Left, dipRect.Top);
+                    await Task.Delay(90);
+                    if (!IsVisible)
+                    {
+                        _traySignature = "\0not-built";
+                        return;
+                    }
+
+                    int xPx = (int)Math.Round(dipRect.Left * scale);
+                    int yPx = (int)Math.Round(dipRect.Top * scale);
+                    int wPx = Math.Max(1, (int)Math.Round(dipRect.Width * scale));
+                    int hPx = Math.Max(1, (int)Math.Round(dipRect.Height * scale));
+                    var shot = TrayIconCapture.CaptureScreenRect(xPx, yPx, wPx, hPx);
+                    var squared = shot is not null ? TrayIconCapture.CenterSquare(shot) : null;
+                    if (squared is not null)
+                    {
+                        FileLog.Write("taskbar", $"Icône tray capturée : {key}");
+                        _trayIconCache[key] = squared;
+                        if (button.Parent == _trayPanel)
+                        {
+                            button.Content = new Image { Source = squared, Width = 24, Height = 24, Stretch = Stretch.Uniform };
+                        }
+                    }
+                }
+                finally
+                {
+                    clone.Dispose();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Capture des icônes tray échouée : {ex.Message}");
+        }
+    }
+
+    private Brush OpaqueBarBrush()
+    {
+        Color color;
+        try { color = (Color)ColorConverter.ConvertFromString(_settings.ColorHex); }
+        catch { color = Color.FromRgb(0x23, 0x27, 0x33); }
+        return Freeze(new SolidColorBrush(Color.FromArgb(255, color.R, color.G, color.B)));
+    }
+
+    private static TrayKind ClassifyTrayButton(TrayButtonInfo button)
+    {
+        string name = StripDiacritics(button.Name ?? "").ToLowerInvariant();
+        string cls = button.ClassName ?? "";
+
+        if (name.Contains("cacher") || name.Contains("hidden") ||
+            (cls.Contains("NormalButton") && (name.Contains("afficher") || name.Contains("show"))))
+            return TrayKind.Hidden;
+        if (name.Contains("volume") || name.Contains("haut-parleur") || name.Contains("speaker") ||
+            name.Contains("audio") || cls.Contains("OmniButtonCenter"))
+            return TrayKind.Volume;
+        if (name.Contains("batter") || name.Contains("puissance") || name.Contains("battery"))
+            return TrayKind.Battery;
+        if (name.Contains("reseau") || name.Contains("network") || name.Contains("wi-fi") ||
+            name.Contains("wifi") || name.Contains("ethernet") || name.Contains("acces internet"))
+            return TrayKind.Network;
+        return TrayKind.Other;
+    }
+
+    private static string StripDiacritics(string value)
+    {
+        var normalized = value.Normalize(NormalizationForm.FormD);
+        var builder = new StringBuilder(normalized.Length);
+        foreach (char c in normalized)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
+                builder.Append(c);
+        }
+        return builder.ToString();
+    }
+
+    private static string FallbackGlyph(TrayButtonInfo button)
+    {
+        string cls = button.ClassName;
+        string name = button.Name;
+        if (cls.Contains("NormalButton") &&
+            (name.Contains("cach") || name.Contains("hidden") || name.Contains("Afficher") || name.Contains("Show")))
+        {
+            return "⌃";
+        }
+        if (name.Contains("Volume") || cls.Contains("OmniButtonCenter")) return "🔊";
+        if (name.Contains("batter") || name.Contains("Batter") || name.Contains("Puissance")) return "🔋";
+        if (cls.Contains("AccentButton")) return "📶";
+        return name.Length > 0 ? name[..1] : "?";
+    }
+
+    private void OnTrayButtonLeft(TrayButtonInfo button, TrayKind kind, Button anchor)
+    {
+        HidePreviews();
+        string key = $"{kind}:{button.ClassName}:{button.Name}";
+
+        if (_trayFlyout is not null && _trayFlyout.IsOpenFor(key))
+        {
+            CloseTrayFlyout();
+            return;
+        }
+
+        switch (kind)
+        {
+            case TrayKind.Volume:
+                ShowVolumeFlyout(key, anchor);
+                break;
+            case TrayKind.Battery:
+                ShowBatteryFlyout(key, anchor);
+                break;
+            case TrayKind.Network:
+                ShowNetworkFlyout(key, anchor);
+                break;
+            case TrayKind.Hidden:
+                ShowHiddenFlyout(key, button, anchor);
+                break;
+            default:
+                bool invoked = false;
+                // Barre native cachée : UIA sur la source cloquée peut bloquer
+                // l'UI (~60 s) — aller directement au clic posté (SyntheticTrayClick).
+                if (!_nativeHidden)
+                {
+                    try { invoked = NativeTrayService.Invoke(button, _monitorPx); }
+                    catch { /* repli synthétique ci-dessous */ }
+                }
+                if (!invoked) SyntheticTrayClick(button, rightButton: false);
+                break;
+        }
+    }
+
+    private TrayFlyoutWindow Flyout => _trayFlyout ??= new TrayFlyoutWindow();
+
+    private void CloseTrayFlyout() => _trayFlyout?.HideFlyout();
+
+    private Rect GetElementScreenDipRect(UIElement element)
+    {
+        Point point = element.PointToScreen(new Point(0, 0));
+        double scale = GetScreenScale();
+        var framework = element as FrameworkElement;
+        double width = framework?.ActualWidth ?? element.RenderSize.Width;
+        double height = framework?.ActualHeight ?? element.RenderSize.Height;
+        return new Rect(point.X / scale, point.Y / scale, width, height);
+    }
+
+    private Rect GetMonitorDipRect()
+    {
+        double scale = GetScreenScale();
+        return new Rect(_monitorPx.Left / scale, _monitorPx.Top / scale, _monitorPx.Width / scale, _monitorPx.Height / scale);
+    }
+
+    private void ShowFlyout(string key, UIElement content, double widthDip, UIElement anchor)
+    {
+        Rect iconRect;
+        try { iconRect = GetElementScreenDipRect(anchor); }
+        catch { return; }
+        Flyout.ShowAnchored(key, content, widthDip, iconRect, _settings.Position, GetMonitorDipRect());
+    }
+
+    private static TextBlock FlyoutHeader(string text) => new()
+    {
+        Text = text,
+        FontSize = 14,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = Brushes.White,
+        Margin = new Thickness(0, 0, 0, 10),
+    };
+
+    private static TextBlock FlyoutLine(string text, double fontSize = 12, bool muted = false) => new()
+    {
+        Text = text,
+        FontSize = fontSize,
+        Foreground = muted ? new SolidColorBrush(Color.FromRgb(0xA7, 0xB0, 0xBE)) : Brushes.White,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(0, 0, 0, 4),
+    };
+
+    private static Button FlyoutButton(string text, Action onClick)
+    {
+        var button = new Button
+        {
+            Content = text,
+            Background = FlyoutButtonBrush,
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 10, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Focusable = false,
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private static void OpenSystemUri(string uri)
+    {
+        try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Ouverture de {uri} échouée : {ex.Message}"); }
+    }
+
+    private void ShowVolumeFlyout(string key, UIElement anchor)
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(FlyoutHeader("🔊 " + Loc.Get("Taskbar_Volume")));
+
+        var state = AudioEndpointService.GetState();
+        FileLog.Write("taskbar", $"Flyout volume : état audio={(state is null ? "indisponible" : $"{state.DeviceName} {state.Scalar:0.00} muet={state.Muted}")}");
+        if (state is null)
+        {
+            panel.Children.Add(FlyoutLine(Loc.Get("Taskbar_NoAudioDevice"), muted: true));
+            panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenSoundSettings"), () =>
+            {
+                CloseTrayFlyout();
+                OpenSystemUri("ms-settings:sound");
+            }));
+            ShowFlyout(key, panel, 300, anchor);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(state.DeviceName))
+            panel.Children.Add(FlyoutLine(state.DeviceName, fontSize: 11.5, muted: true));
+
+        var percent = new TextBlock
+        {
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+
+        var slider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Width = 240,
+            Margin = new Thickness(0, 6, 0, 2),
+            IsSnapToTickEnabled = false,
+        };
+        slider.Value = state.Scalar * 100;
+        percent.Text = $"{Math.Round(slider.Value)} %";
+
+        var muteButton = new Button
+        {
+            Content = state.Muted ? "🔇" : "🔊",
+            FontSize = 16,
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        muteButton.Click += (_, _) =>
+        {
+            var current = AudioEndpointService.GetState();
+            bool next = !(current?.Muted ?? false);
+            if (AudioEndpointService.SetMuted(next))
+                muteButton.Content = next ? "🔇" : "🔊";
+        };
+
+        slider.ValueChanged += (_, _) =>
+        {
+            float value = (float)(slider.Value / 100.0);
+            percent.Text = $"{Math.Round(slider.Value)} %";
+            AudioEndpointService.SetVolume(value);
+        };
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+        row.Children.Add(muteButton);
+        row.Children.Add(percent);
+        panel.Children.Add(slider);
+        panel.Children.Add(row);
+
+        ShowFlyout(key, panel, 284, anchor);
+    }
+
+    private void ShowBatteryFlyout(string key, UIElement anchor)
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(FlyoutHeader("🔋 " + Loc.Get("Taskbar_Battery")));
+
+        var battery = SystemStatusService.GetBattery();
+        if (battery is null || !battery.HasBattery)
+        {
+            panel.Children.Add(FlyoutLine(Loc.Get("Taskbar_NoBattery"), muted: true));
+        }
+        else
+        {
+            if (battery.Percent >= 0)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = $"{battery.Percent} %",
+                    FontSize = 26,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    Margin = new Thickness(0, 0, 0, 2),
+                });
+
+                var track = new Border
+                {
+                    Width = 220,
+                    Height = 8,
+                    CornerRadius = new CornerRadius(4),
+                    Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x41, 0x52)),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(0, 2, 0, 8),
+                };
+                track.Child = new Border
+                {
+                    Width = 220 * battery.Percent / 100.0,
+                    CornerRadius = new CornerRadius(4),
+                    Background = Freeze(new SolidColorBrush(Color.FromRgb(0x7F, 0xB0, 0x69))),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                };
+                panel.Children.Add(track);
+            }
+
+            string status = battery.IsCharging
+                ? Loc.Get("Taskbar_Charging")
+                : battery.Percent >= 100
+                    ? Loc.Get("Taskbar_BatteryFull")
+                    : Loc.Get("Taskbar_Discharging");
+            panel.Children.Add(FlyoutLine(status));
+
+            if (!battery.IsCharging && battery.EstimatedRemaining is TimeSpan remaining)
+            {
+                string total = remaining.TotalHours >= 1
+                    ? $"{(int)remaining.TotalHours} h {remaining.Minutes:00} min"
+                    : $"{remaining.Minutes} min";
+                panel.Children.Add(FlyoutLine($"≈ {total}", muted: true));
+            }
+        }
+
+        panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenPowerSettings"), () =>
+        {
+            CloseTrayFlyout();
+            OpenSystemUri("ms-settings:batterysaver");
+        }));
+        ShowFlyout(key, panel, 264, anchor);
+    }
+
+    private void ShowNetworkFlyout(string key, UIElement anchor)
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(FlyoutHeader("📶 " + Loc.Get("Taskbar_Network")));
+
+        var network = SystemStatusService.GetNetwork();
+        panel.Children.Add(FlyoutLine(network.Connected ? Loc.Get("Taskbar_Connected") : Loc.Get("Taskbar_NotConnected")));
+        if (!string.IsNullOrWhiteSpace(network.Ssid))
+            panel.Children.Add(FlyoutLine(network.Ssid, muted: true));
+        foreach (string line in network.Lines)
+            panel.Children.Add(FlyoutLine(line, fontSize: 11.5, muted: true));
+
+        panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenNetworkSettings"), () =>
+        {
+            CloseTrayFlyout();
+            OpenSystemUri("ms-settings:network");
+        }));
+        ShowFlyout(key, panel, 300, anchor);
+    }
+
+    private void ShowHiddenFlyout(string key, TrayButtonInfo button, UIElement anchor)
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(FlyoutHeader("⌃ " + Loc.Get("Taskbar_HiddenIcons")));
+        var note = FlyoutLine(Loc.Get("Taskbar_HiddenIconsNote"), muted: true);
+        note.MaxWidth = 260;
+        panel.Children.Add(note);
+        panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenHiddenIcons"), () =>
+        {
+            CloseTrayFlyout();
+            bool invoked = false;
+            if (!_nativeHidden)
+            {
+                try { invoked = NativeTrayService.Invoke(button, _monitorPx); }
+                catch { /* repli synthétique */ }
+            }
+            if (!invoked) SyntheticTrayClick(button, rightButton: false);
+        }));
+        ShowFlyout(key, panel, 300, anchor);
+    }
+
+    /// <summary>
+    /// Clic synthétique pour les boutons tray natifs (menus contextuels, repli).
+    /// Barre native visible : barre DeskSphere masquée le temps du clic curseur
+    /// réel aux coordonnées natives, sinon c'est elle qui le recevrait.
+    /// Barre native cachée par nous (cloquée, hors écran) : le clic curseur
+    /// frapperait le bureau — messages postés directement à la fenêtre tray
+    /// aux coordonnées client d'origine (SourceRectRelative), qu'elle traite
+    /// même cloquée.
+    /// </summary>
+    private void SyntheticTrayClick(TrayButtonInfo button, bool rightButton)
+    {
+        HidePreviews();
+        CloseTrayFlyout();
+
+        if (_nativeHidden)
+        {
+            var rel = button.SourceRectRelative;
+            int cx = (rel.Left + rel.Right) / 2;
+            int cy = (rel.Top + rel.Bottom) / 2;
+            IntPtr trayHwnd = button.SourceHandle;
+            if (trayHwnd != IntPtr.Zero)
+            {
+                uint down = rightButton ? WmRbuttonDown : WmLbuttonDown;
+                uint up = rightButton ? WmRbuttonUp : WmLbuttonUp;
+                IntPtr mk = (IntPtr)(rightButton ? MkRbutton : MkLbutton);
+                IntPtr lParam = (IntPtr)((cy << 16) | (cx & 0xFFFF));
+                PostMessage(trayHwnd, down, mk, lParam);
+                System.Threading.Thread.Sleep(40);
+                PostMessage(trayHwnd, up, IntPtr.Zero, lParam);
+                FileLog.Write("taskbar", $"Clic tray synthétique (native cachée) {(rightButton ? "droit" : "gauche")} client=({cx},{cy}) : {button.ClassName}");
+            }
+            else
+            {
+                FileLog.Write("taskbar", $"Clic tray synthétique (native cachée) impossible : source={button.SourceHandle}");
+            }
+            return;
+        }
+
+        _restoreAfterSyntheticClick = IsVisible;
+        try { Hide(); } catch { /* déjà masquée */ }
+
+        int centerX = (button.PhysicalRect.Left + button.PhysicalRect.Right) / 2;
+        int centerY = (button.PhysicalRect.Top + button.PhysicalRect.Bottom) / 2;
+        try { SystemInput.ClickAt(centerX, centerY, rightButton); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Clic tray synthétique échoué : {ex.Message}"); }
+
+        _syntheticRestoreTimer.Stop();
+        _syntheticRestoreTimer.Start();
+    }
+
+    // Messages souris postés à la fenêtre tray quand la barre native est cachée.
+    private const uint WmLbuttonDown = 0x0201;
+    private const uint WmLbuttonUp = 0x0202;
+    private const uint WmRbuttonDown = 0x0204;
+    private const uint WmRbuttonUp = 0x0205;
+    private const int MkLbutton = 0x0001;
+    private const int MkRbutton = 0x0002;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    private void UpdateClock()
+    {
+        if (_clock is null) return;
+        var now = DateTime.Now;
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        // L'horloge suit l'épaisseur choisie (56 DIP → 11,5 historique).
+        if (horizontal)
+        {
+            _clock.FontSize = Math.Clamp(_settings.EffectiveHeightDip * 0.205, 10, 22);
+            _clock.Text = $"{now:HH:mm}\n{now:d}";
+        }
+        else
+        {
+            _clock.FontSize = Math.Clamp(_settings.EffectiveHeightDip * 0.19, 9.5, 20);
+            _clock.Text = $"{now:HH:mm}\n{now:dd/MM}";
+        }
+        _clock.ToolTip = now.ToString("dddd dd MMMM yyyy");
+        // La largeur du texte peut varier (date) : les segments multi-docks se remesurent.
+        ScheduleShapeRedraw();
+    }
+
+    // ---------- Fond canvas : parallélépipède et multi-docks ----------
+
+    /// <summary>Redessine le fond canvas au prochain passage de layout (positions mesurables).</summary>
+    private void ScheduleShapeRedraw()
+    {
+        if (!TaskbarGeometry.UsesCanvasBackground(_settings.Shape)) return;
+        if (_shapeDrawQueued) return;
+        _shapeDrawQueued = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _shapeDrawQueued = false;
+            try { DrawShapeBackground(); } catch { /* fond seulement : ne jamais bloquer la barre */ }
+        }), DispatcherPriority.Loaded);
+    }
+
+    private void DrawShapeBackground()
+    {
+        BackgroundCanvas.Children.Clear();
+        if (!TaskbarGeometry.UsesCanvasBackground(_settings.Shape)) return;
+        double w = BackgroundCanvas.ActualWidth;
+        double h = BackgroundCanvas.ActualHeight;
+        if (w <= 0 || h <= 0) return;
+
+        var (baseBrush, lightBrush, darkBrush) = ShadeBrushes(_settings);
+        if (_settings.Shape == TaskbarShape.Parallelepiped)
+            DrawParallelepiped(w, h, baseBrush, lightBrush, darkBrush);
+        else
+            DrawSegmentDocks(w, h, baseBrush);
+    }
+
+    /// <summary>Teintes dérivées de la couleur réglée : base, dessus éclairé, dessous assombri (même opacité).</summary>
+    private static (Brush Base, Brush Light, Brush Dark) ShadeBrushes(TaskbarSettings settings)
+    {
+        Color color;
+        try { color = (Color)ColorConverter.ConvertFromString(settings.ColorHex); }
+        catch { color = Color.FromRgb(0x23, 0x27, 0x33); }
+        int alpha = Math.Clamp(settings.OpacityPercent, 0, 100) * 255 / 100;
+        Color Mix(Color c, double towardWhite) => Color.FromArgb(
+            (byte)alpha,
+            (byte)Math.Round(c.R + ((255 - c.R) * towardWhite)),
+            (byte)Math.Round(c.G + ((255 - c.G) * towardWhite)),
+            (byte)Math.Round(c.B + ((255 - c.B) * towardWhite)));
+        Color Darken(Color c, double factor) => Color.FromArgb(
+            (byte)alpha,
+            (byte)Math.Round(c.R * factor),
+            (byte)Math.Round(c.G * factor),
+            (byte)Math.Round(c.B * factor));
+        return (
+            Freeze(new SolidColorBrush(Color.FromArgb((byte)alpha, color.R, color.G, color.B))),
+            Freeze(new SolidColorBrush(Mix(color, 0.28))),
+            Freeze(new SolidColorBrush(Darken(color, 0.62))));
+    }
+
+    /// <summary>
+    /// Dalle en parallélépipède : silhouette chanfreinée aux deux extrémités,
+    /// bande supérieure éclairée (face du dessus), bande inférieure assombrie.
+    /// Coordonnées normalisées (u le long de la barre, v dans l'épaisseur,
+    /// v=0 côté intérieur de l'écran) converties selon la position.
+    /// </summary>
+    private void DrawParallelepiped(double w, double h, Brush baseBrush, Brush lightBrush, Brush darkBrush)
+    {
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        double length = horizontal ? w : h;
+        double thick = horizontal ? h : w;
+        double chamfer = Math.Clamp(length * 0.012, 8, 26);
+        double band = Math.Clamp(thick * 0.2, 5, 16);
+
+        Point Map(double uPx, double vPx)
+        {
+            // uPx : distance depuis le début le long de la barre ; vPx : 0 = bord intérieur (clair).
+            if (horizontal)
+            {
+                double y = _settings.Position == TaskbarPosition.Bottom ? vPx : thick - vPx;
+                return new Point(uPx, y);
+            }
+            double x = _settings.Position == TaskbarPosition.Left ? thick - vPx : vPx;
+            return new Point(x, uPx);
+        }
+
+        void Band(double v0, double v1, bool chamferTop, bool chamferBottom, Brush fill)
+        {
+            var points = new PointCollection
+            {
+                Map(chamferTop ? chamfer : 0, v0),
+                Map(length - (chamferTop ? chamfer : 0), v0),
+                Map(length - (chamferBottom ? chamfer : 0), v1),
+                Map(chamferBottom ? chamfer : 0, v1),
+            };
+            BackgroundCanvas.Children.Add(new Polygon { Points = points, Fill = fill, StrokeThickness = 0 });
+        }
+
+        Band(0, band, chamferTop: true, chamferBottom: false, lightBrush);
+        Band(band, thick - band, chamferTop: false, chamferBottom: false, baseBrush);
+        Band(thick - band, thick, chamferTop: false, chamferBottom: true, darkBrush);
+    }
+
+    /// <summary>
+    /// Panneaux multi-docks : un rectangle arrondi par segment, tous de la même
+    /// longueur (division égale du contenu). L'horloge unique ferme le dernier segment.
+    /// </summary>
+    private void DrawSegmentDocks(double w, double h, Brush baseBrush)
+    {
+        int segments = TaskbarGeometry.GetSegmentCount(_settings.Shape);
+        if (segments < 2) return;
+        bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
+        double length = horizontal ? w : h;
+        double thick = horizontal ? h : w;
+        double insetCross = 5;
+        double radius = Math.Min(TaskbarGeometry.GetCornerRadiusDip(_settings.Shape, _settings.EffectiveHeightDip), Math.Max(0, (thick - (2 * insetCross)) / 2));
+
+        // Bornes le long de l'axe : centres des espaceurs si mesurables.
+        var centers = new List<double>();
+        try
+        {
+            foreach (var spacer in _segmentSpacers)
+            {
+                if (!spacer.IsLoaded || spacer.ActualWidth <= 0) continue;
+                Point p = spacer.TranslatePoint(new Point(0, 0), BackgroundCanvas);
+                centers.Add(horizontal ? p.X + (spacer.ActualWidth / 2) : p.Y + (spacer.ActualHeight / 2));
+            }
+            centers.Sort();
+        }
+        catch { centers.Clear(); }
+
+        double contentStart = 4;
+        double contentEnd = length - 4;
+        try
+        {
+            if (_iconsPanel is not null && _iconsPanel.IsLoaded)
+            {
+                Point p = _iconsPanel.TranslatePoint(new Point(0, 0), BackgroundCanvas);
+                contentStart = Math.Max(4, (horizontal ? p.X : p.Y) - 6);
+            }
+            if (_clock is not null && _clock.IsLoaded && _clock.ActualWidth > 0)
+            {
+                Point p = _clock.TranslatePoint(new Point(0, 0), BackgroundCanvas);
+                contentEnd = Math.Min(length - 4, (horizontal ? p.X + _clock.ActualWidth : p.Y + _clock.ActualHeight) + 6);
+            }
+        }
+        catch { /* repli pleine longueur ci-dessous */ }
+
+        // Tous les panneaux ont EXACTEMENT la même longueur, par construction :
+        // division égale du contenu (début des icônes → fin de l'horloge). Les
+        // groupes d'icônes du flux sont alignés sur ces bornes par les
+        // remplisseurs (voir ComputeEqualSegmentFillers) ; en placement libre,
+        // la division donne de toute façon des panneaux égaux.
+        _ = centers; // mesures des espaceurs conservées pour diagnostic éventuel
+        var bounds = new List<(double Start, double End)>();
+        {
+            double avail = Math.Max(0, contentEnd - contentStart);
+            double segLen = (avail - ((segments - 1) * SegmentGapDip)) / segments;
+            if (segLen >= 24)
+            {
+                for (int i = 0; i < segments; i++)
+                {
+                    double s = contentStart + (i * (segLen + SegmentGapDip));
+                    bounds.Add((s, s + segLen));
+                }
+            }
+        }
+
+        foreach (var (start, end) in bounds)
+        {
+            var rect = new Rectangle
+            {
+                Width = horizontal ? end - start : thick - (2 * insetCross),
+                Height = horizontal ? thick - (2 * insetCross) : end - start,
+                RadiusX = radius,
+                RadiusY = radius,
+                Fill = baseBrush,
+                Stroke = PanelBorderBrush,
+                StrokeThickness = 1,
+            };
+            Canvas.SetLeft(rect, horizontal ? start : insetCross);
+            Canvas.SetTop(rect, horizontal ? insetCross : start);
+            BackgroundCanvas.Children.Add(rect);
+        }
+    }
+
+    private static Brush MakeBackground(TaskbarSettings settings)
+    {
+        Color color;
+        try { color = (Color)ColorConverter.ConvertFromString(settings.ColorHex); }
+        catch { color = Color.FromRgb(0x23, 0x27, 0x33); }
+
+        int alpha = Math.Clamp(settings.OpacityPercent, 0, 100) * 255 / 100;
+        return Freeze(new SolidColorBrush(Color.FromArgb((byte)alpha, color.R, color.G, color.B)));
+    }
+
+    private static T Freeze<T>(T brush)
+        where T : Brush
+    {
+        if (brush.CanFreeze) brush.Freeze();
+        return brush;
+    }
+}

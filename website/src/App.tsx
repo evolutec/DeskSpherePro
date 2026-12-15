@@ -29,20 +29,16 @@ const features = [
     text: 'Chaque bureau virtuel garde ses icônes visibles et leurs positions. Basculez de bureau, votre organisation vous attend.',
   },
   {
-    title: 'Barre des tâches par profil',
-    text: 'Épinglez des applications différentes pour chaque profil, y compris les applis UWP/Store. La bascule ré-applique les épinglages sans redémarrer Explorer.',
-  },
-  {
     title: 'Fonds d’écran par profil',
     text: 'Un fond d’écran propre à chaque profil, appliqué automatiquement lors des changements de bureau virtuel.',
   },
   {
     title: 'Sans redémarrage d’Explorer',
-    text: 'Les icônes et les épinglages apparaissent et disparaissent à la volée, en direct sous Windows 11.',
+    text: 'Les icônes apparaissent et disparaissent à la volée, en direct sous Windows 11.',
   },
   {
     title: 'Données locales',
-    text: 'Profils, positions et épinglages sont stockés localement dans %LOCALAPPDATA%\\DeskSphere — rien n’est envoyé sur un serveur.',
+    text: 'Profils et positions sont stockés localement dans %LOCALAPPDATA%\\DeskSphere — rien n’est envoyé sur un serveur.',
   },
   {
     title: 'Multilingue',
@@ -57,7 +53,7 @@ const faqs = [
   },
   {
     q: 'Puis-je installer la nouvelle version par-dessus l’ancienne ?',
-    a: 'Oui. L’installateur détecte la version précédente et la met à jour sur place. Vos profils, positions d’icônes et épinglages sont conservés.',
+    a: 'Oui. L’installateur détecte la version précédente et la met à jour sur place. Vos profils et positions d’icônes sont conservés.',
   },
   {
     q: 'Comment fonctionne la licence Premium ?',
@@ -65,7 +61,7 @@ const faqs = [
   },
   {
     q: 'L’historique de mes bureaux est-il envoyé quelque part ?',
-    a: 'Non. Toute la synchronisation des icônes et des épinglages se fait localement sur votre PC.',
+    a: 'Non. Toute la synchronisation des icônes se fait localement sur votre PC.',
   },
 ];
 
@@ -373,9 +369,8 @@ export default function App() {
             </motion.p>
             <motion.h1 variants={gridItem}>Un bureau, une ambiance.</motion.h1>
             <motion.p className="lead" variants={gridItem}>
-              DeskSphere mémorise vos icônes de bureau <strong>et</strong> vos applications
-              épinglées à la barre des tâches pour chaque profil — et les restaure automatiquement
-              quand vous changez de bureau virtuel.
+              DeskSphere mémorise vos icônes de bureau pour chaque profil — et les restaure
+              automatiquement quand vous changez de bureau virtuel.
             </motion.p>
             <motion.div className="hero-actions" variants={gridItem}>
               <a className="btn btn-primary" href={FREE_DOWNLOAD_URL}>
@@ -457,33 +452,6 @@ export default function App() {
             />
           </Reveal>
 
-          <Reveal>
-            <Showcase
-              title="Barre des tâches par profil"
-              lead="Windows n’offre pas d’API d’épinglage par profil : DeskSphere l’émule proprement, y compris pour les applications Store sans raccourci."
-              steps={[
-                {
-                  title: 'Cochez les applications du profil',
-                  text: 'Les épinglages des autres profils apparaissent décochés : ajoutez-les ici en un clic.',
-                },
-                {
-                  title: 'Vérifiez l’aperçu en direct',
-                  text: 'La barre simulée montre le rendu exact du profil : l’icône ajoutée s’y affiche immédiatement, en thème clair comme sombre.',
-                },
-                {
-                  title: 'Changez de profil : Windows suit',
-                  text: 'Un clic sur ➡ bascule le bureau virtuel : la vraie barre des tâches adopte les épinglages du profil, sans redémarrer Explorer.',
-                },
-              ]}
-              videos={[
-                '/videos/tache-etape1-coche.mp4',
-                '/videos/tache-etape2-apercu.mp4',
-                '/videos/tache-etape3-bascule.mp4',
-              ]}
-              stepDurations={[18000, 18000, 16000]}
-              poster="/shots/barre-taches.jpg"
-            />
-          </Reveal>
         </section>
 
         <section id="telecharger" className="section">
@@ -495,12 +463,11 @@ export default function App() {
               <div>
                 <h3>DeskSphere (version gratuite)</h3>
                 <p>
-                  Icônes par profil, fonds d’écran et barre des tâches par profil. Pour Windows 11
-                  (x64). Les mises à jour sont publiées sur GitHub Releases.
+                  Icônes par profil et fonds d’écran par profil. Pour Windows 11 (x64). Les
+                  mises à jour sont publiées sur GitHub Releases.
                 </p>
                 <ul className="ticks">
                   <li>Profils et bureaux virtuels illimités</li>
-                  <li>Épinglages de barre des tâches par profil</li>
                   <li>Interface en 5 langues</li>
                 </ul>
               </div>
@@ -641,10 +608,6 @@ export default function App() {
               <a href={`mailto:${SUPPORT_EMAIL}`}>Support : {SUPPORT_EMAIL}</a>
             </>
           )}
-        </p>
-        <p className="small">
-          L’épinglage en barre des tâches s’appuie sur{' '}
-          <a href="https://github.com/Freenitial/Pin-Taskbar">Freenitial/Pin-Taskbar</a>.
         </p>
       </footer>
     </div>

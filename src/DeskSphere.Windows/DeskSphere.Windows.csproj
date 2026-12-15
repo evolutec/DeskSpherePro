@@ -15,7 +15,4 @@
   <ItemGroup>
     <InternalsVisibleTo Include="DeskSphere.Windows.Tests" />
   </ItemGroup>
-  <ItemGroup>
-    <Content Include="Tools\Pin-Taskbar.ps1" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
 </Project>

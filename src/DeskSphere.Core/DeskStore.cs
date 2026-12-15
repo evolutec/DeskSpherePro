@@ -1,6 +1,5 @@
 using DeskSphere.Automation;
 using Microsoft.Data.Sqlite;
-using System.Text.Json;
 
 namespace DeskSphere.Core;
 
@@ -35,22 +34,10 @@ public sealed class DeskStore : IDisposable
     {
         int version;
         using (var c = _db.CreateCommand()) { c.CommandText = "PRAGMA user_version"; version = Convert.ToInt32(c.ExecuteScalar()); }
-        if (version >= 3) return;
-        if (version == 2)
-        {
-            // v3 : épinglages de la barre des tâches par profil.
-            using var tx3 = _db.BeginTransaction();
-            using var cmd3 = _db.CreateCommand();
-            cmd3.Transaction = tx3;
-            cmd3.CommandText = "ALTER TABLE DESKTOPS ADD COLUMN TaskbarPins TEXT NOT NULL DEFAULT '[]'";
-            cmd3.ExecuteNonQuery();
-            using var v3 = _db.CreateCommand();
-            v3.Transaction = tx3;
-            v3.CommandText = "PRAGMA user_version=3";
-            v3.ExecuteNonQuery();
-            tx3.Commit();
-            return;
-        }
+        // v2 et supérieure : rien à migrer. Une base en user_version=3 (héritée
+        // de l'ancienne colonne TaskbarPins) est acceptée telle quelle : la
+        // colonne orpheline n'est jamais lue ni écrite.
+        if (version >= 2) return;
         if (version == 1)
         {
             // v2 : catalogue d'icônes du bureau + visibilité par profil.
@@ -95,8 +82,7 @@ public sealed class DeskStore : IDisposable
               SortOrder INTEGER NOT NULL DEFAULT 0,
               CreatedAt TEXT NOT NULL,
               UpdatedAt TEXT NOT NULL,
-              DeletedAt TEXT NULL,
-              TaskbarPins TEXT NOT NULL DEFAULT '[]');
+              DeletedAt TEXT NULL);
 
             CREATE TABLE IF NOT EXISTS ICON_LAYOUTS(
               DesktopId TEXT NOT NULL REFERENCES DESKTOPS(Id) ON DELETE CASCADE,
@@ -160,12 +146,12 @@ public sealed class DeskStore : IDisposable
         using var cmd = _db.CreateCommand();
         cmd.CommandText =
             """
-            INSERT INTO DESKTOPS(Id,Slug,Name,WallpaperPath,DesktopFolderPath,VirtualDesktopGuid,SettingsJson,SortOrder,CreatedAt,UpdatedAt,DeletedAt,TaskbarPins)
-            VALUES($id,$slug,$name,$wp,$folder,$vdg,$settings,$sort,$created,$updated,NULL,$pins)
+            INSERT INTO DESKTOPS(Id,Slug,Name,WallpaperPath,DesktopFolderPath,VirtualDesktopGuid,SettingsJson,SortOrder,CreatedAt,UpdatedAt,DeletedAt)
+            VALUES($id,$slug,$name,$wp,$folder,$vdg,$settings,$sort,$created,$updated,NULL)
             ON CONFLICT(Id) DO UPDATE SET Slug=excluded.Slug, Name=excluded.Name,
               WallpaperPath=excluded.WallpaperPath, DesktopFolderPath=excluded.DesktopFolderPath,
               VirtualDesktopGuid=excluded.VirtualDesktopGuid, SettingsJson=excluded.SettingsJson,
-              SortOrder=excluded.SortOrder, UpdatedAt=excluded.UpdatedAt, DeletedAt=NULL, TaskbarPins=excluded.TaskbarPins;
+              SortOrder=excluded.SortOrder, UpdatedAt=excluded.UpdatedAt, DeletedAt=NULL;
             """;
         Add(cmd, "$id", p.Id);
         Add(cmd, "$slug", p.Slug);
@@ -177,7 +163,6 @@ public sealed class DeskStore : IDisposable
         Add(cmd, "$sort", p.SortOrder);
         Add(cmd, "$created", p.CreatedAt.ToString("O"));
         Add(cmd, "$updated", p.UpdatedAt.ToString("O"));
-        Add(cmd, "$pins", JsonSerializer.Serialize(p.PinnedTaskbarItems));
         cmd.ExecuteNonQuery();
     }
 
@@ -633,7 +618,6 @@ public sealed class DeskStore : IDisposable
             CreatedAt = DateTimeOffset.Parse(r.GetString(8)),
             UpdatedAt = DateTimeOffset.Parse(r.GetString(9)),
             DeletedAt = r.IsDBNull(10) ? null : DateTimeOffset.Parse(r.GetString(10)),
-            PinnedTaskbarItems = r.IsDBNull(11) ? new() : JsonSerializer.Deserialize<List<string>>(r.GetString(11)) ?? new(),
         };
     }
 

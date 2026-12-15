@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
   <resheader name="version"><value>2.0</value></resheader>
@@ -34,7 +34,6 @@
 
   <data name="Tab_Profile" xml:space="preserve"><value>Perfil</value></data>
   <data name="Tab_Icons" xml:space="preserve"><value>Iconos</value></data>
-  <data name="Tab_Taskbar" xml:space="preserve"><value>Barra de tareas</value></data>
   <data name="Tab_Wallpapers" xml:space="preserve"><value>Fondos de pantalla</value></data>
   <data name="Tab_State" xml:space="preserve"><value>Estado</value></data>
   <data name="Tab_Settings" xml:space="preserve"><value>Ajustes</value></data>
@@ -73,17 +72,6 @@
   <data name="Icons_AppliedNextSwitch" xml:space="preserve"><value>Se aplicará al cambiar a este perfil.</value></data>
   <data name="Icons_RestoringPositionsSuffix" xml:space="preserve"><value> (posiciones en restauración)</value></data>
   <data name="Icons_IncompleteFormat" xml:space="preserve"><value>Cambio incompleto: {0}</value></data>
-  <data name="TaskbarPins_Intro" xml:space="preserve"><value>Elija las aplicaciones ancladas a la barra de tareas para el perfil seleccionado. Los anclajes cambian automáticamente al cambiar de perfil.</value></data>
-  <data name="TaskbarPins_ProfileInfoFormat" xml:space="preserve"><value>Anclajes para «{0}» — perfil activo: «{1}».</value></data>
-  <data name="TaskbarPins_Add" xml:space="preserve"><value>Añadir una aplicación…</value></data>
-  <data name="TaskbarPins_Refresh" xml:space="preserve"><value>Actualizar</value></data>
-  <data name="TaskbarPins_RemoveTooltip" xml:space="preserve"><value>Quitar de la lista</value></data>
-  <data name="TaskbarPins_ToggleTooltip" xml:space="preserve"><value>Anclar o desanclar para este perfil</value></data>
-  <data name="TaskbarPins_PinnedNow" xml:space="preserve"><value>Anclado a la barra de tareas.</value></data>
-  <data name="TaskbarPins_UnpinnedNow" xml:space="preserve"><value>Quitado de la barra de tareas.</value></data>
-  <data name="TaskbarPins_ErrorFormat" xml:space="preserve"><value>Error al actualizar la barra de tareas: {0}</value></data>
-  <data name="TaskbarPins_Empty" xml:space="preserve"><value>No se encontró ninguna aplicación anclada. Use «Añadir una aplicación…».</value></data>
-  <data name="TaskbarPins_CountFormat" xml:space="preserve"><value>{0} aplicación(es) anclada(s) para «{1}».</value></data>
 
   <data name="Wallpaper_ChooseForProfile" xml:space="preserve"><value>Elige el fondo de pantalla mostrado para el perfil seleccionado.</value></data>
   <data name="Wallpaper_Current" xml:space="preserve"><value>Fondo de pantalla actual</value></data>
@@ -216,4 +204,83 @@
   <data name="Status_WallpaperSavedApplyFailedFormat" xml:space="preserve"><value>Fondo guardado, pero su aplicación al escritorio falló: {0}</value></data>
   <data name="Status_WallpaperAppliedToProfileFormat" xml:space="preserve"><value>Fondo de pantalla aplicado al perfil «{0}»: {1}</value></data>
   <data name="Status_WallpaperSelectedNoProfileFormat" xml:space="preserve"><value>Fondo de pantalla seleccionado: {0} (sin perfil seleccionado)</value></data>
+  <data name="Tab_Taskbar" xml:space="preserve"><value>Barra de tareas</value></data>
+  <data name="Taskbar_SettingsIntro" xml:space="preserve"><value>Barra de tareas de DeskSphere: posición, forma, color y transparencia. Los cambios se aplican al instante en el monitor principal.</value></data>
+  <data name="Taskbar_ProfileNoteFormat" xml:space="preserve"><value>Ajustes de la barra del perfil seleccionado: «{0}». Cada perfil tiene su propia barra (posición, forma, grosor, altura en pantalla, longitud, orden y ubicación de iconos), guardada inmediatamente en su propio archivo; aparece cuando el perfil se activa.</value></data>
+  <data name="Taskbar_ProfileActiveFormat" xml:space="preserve"><value>En pantalla: barra del perfil activo «{0}».</value></data>
+  <data name="Taskbar_ProfileGlobal" xml:space="preserve"><value>ajustes globales (sin perfil activo)</value></data>
+  <data name="Taskbar_EnableCustom" xml:space="preserve"><value>Mostrar la barra de tareas de DeskSphere</value></data>
+  <data name="Taskbar_Position" xml:space="preserve"><value>Posición en pantalla</value></data>
+  <data name="Taskbar_PosBottom" xml:space="preserve"><value>Abajo</value></data>
+  <data name="Taskbar_PosTop" xml:space="preserve"><value>Arriba</value></data>
+  <data name="Taskbar_PosLeft" xml:space="preserve"><value>Izquierda</value></data>
+  <data name="Taskbar_PosRight" xml:space="preserve"><value>Derecha</value></data>
+  <data name="Taskbar_Shape" xml:space="preserve"><value>Forma</value></data>
+  <data name="Taskbar_ShapeWin11" xml:space="preserve"><value>Windows 11</value></data>
+  <data name="Taskbar_ShapeDock" xml:space="preserve"><value>Dock flotante</value></data>
+  <data name="Taskbar_ShapePill" xml:space="preserve"><value>Píldora</value></data>
+  <data name="Taskbar_ShapeClassic" xml:space="preserve"><value>Clásica</value></data>
+  <data name="Taskbar_ShapeParallelepiped" xml:space="preserve"><value>Paralelepípedo</value></data>
+  <data name="Taskbar_ShapeDock2" xml:space="preserve"><value>2 docks lado a lado</value></data>
+  <data name="Taskbar_ShapeDock3" xml:space="preserve"><value>3 docks lado a lado</value></data>
+  <data name="Taskbar_Opacity" xml:space="preserve"><value>Opacidad</value></data>
+  <data name="Taskbar_AccentColor" xml:space="preserve"><value>Color de fondo</value></data>
+  <data name="Taskbar_NotePrimary" xml:space="preserve"><value>Fase 2: solo monitor principal, con área de trabajo reservada. Por ahora la barra de Windows sigue visible debajo; el instalador la desactivará (y la restaurará al desinstalar) en una fase posterior.</value></data>
+  <data name="Taskbar_TaskViewTooltip" xml:space="preserve"><value>Vista de tareas (escritorios virtuales)</value></data>
+  <data name="Taskbar_Phase4Heading" xml:space="preserve"><value>Diseño, monitores y botones del sistema</value></data>
+  <data name="Taskbar_Alignment" xml:space="preserve"><value>Alineación de iconos</value></data>
+  <data name="Taskbar_AlignLeft" xml:space="preserve"><value>Izquierda</value></data>
+  <data name="Taskbar_AlignCenter" xml:space="preserve"><value>Centrado</value></data>
+  <data name="Taskbar_AlignCustom" xml:space="preserve"><value>Personalizado</value></data>
+  <data name="Taskbar_CustomHint" xml:space="preserve"><value>Personalizado: arrastra cada icono a cualquier lugar de la barra; la posición se guarda para este perfil.</value></data>
+  <data name="Taskbar_Thickness" xml:space="preserve"><value>Grosor de la barra (tamaño de iconos)</value></data>
+  <data name="Taskbar_Height" xml:space="preserve"><value>Altura en pantalla</value></data>
+  <data name="Taskbar_HeightNote" xml:space="preserve"><value>Altura ocupada en pantalla (área reservada). El grosor de arriba ajusta el tamaño de los iconos sin hacer la barra más alta en pantalla.</value></data>
+  <data name="Taskbar_ThicknessThin" xml:space="preserve"><value>Fino</value></data>
+  <data name="Taskbar_ThicknessNormal" xml:space="preserve"><value>Normal</value></data>
+  <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>Grueso</value></data>
+  <data name="Taskbar_Length" xml:space="preserve"><value>Longitud de la barra</value></data>
+  <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>Botón Windows (Inicio)</value></data>
+  <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>Menú Inicio</value></data>
+  <data name="Taskbar_Volume" xml:space="preserve"><value>Volumen</value></data>
+  <data name="Taskbar_Battery" xml:space="preserve"><value>Batería</value></data>
+  <data name="Taskbar_Network" xml:space="preserve"><value>Red</value></data>
+  <data name="Taskbar_HiddenIcons" xml:space="preserve"><value>Iconos ocultos</value></data>
+  <data name="Taskbar_OpenSoundSettings" xml:space="preserve"><value>Abrir ajustes de sonido</value></data>
+  <data name="Taskbar_OpenPowerSettings" xml:space="preserve"><value>Ajustes de energía</value></data>
+  <data name="Taskbar_OpenNetworkSettings" xml:space="preserve"><value>Ajustes de red</value></data>
+  <data name="Taskbar_Charging" xml:space="preserve"><value>Cargando</value></data>
+  <data name="Taskbar_Discharging" xml:space="preserve"><value>Con batería</value></data>
+  <data name="Taskbar_BatteryFull" xml:space="preserve"><value>Carga completa</value></data>
+  <data name="Taskbar_NoBattery" xml:space="preserve"><value>No se detectó batería.</value></data>
+  <data name="Taskbar_Connected" xml:space="preserve"><value>Conectado</value></data>
+  <data name="Taskbar_NotConnected" xml:space="preserve"><value>Sin conexión</value></data>
+  <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>No se detectó dispositivo de salida de audio. Haga clic derecho en un icono de la bandeja para el menú nativo.</value></data>
+  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>Windows guarda los iconos de notificación ocultos en su área de desbordamiento. Ábrala (el panel nativo aparece una vez):</value></data>
+  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>Abrir área de iconos ocultos</value></data>
+  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Barra de tareas nativa de Windows 11</value></data>
+  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>Visible (sin cambios)</value></data>
+  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>Siempre oculta</value></data>
+  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>Oculta cuando una ventana está maximizada</value></data>
+  <data name="Taskbar_NativeNote" xml:space="preserve"><value>Oculta: DeskSphere oculta la barra nativa en los monitores con su barra (la suya permanece). Si DeskSphere se cierra inesperadamente, ejecute restore-native-taskbar.ps1 en %LOCALAPPDATA%\DeskSphere\Taskbar para restaurarla.</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Mostrar en todos los monitores</value></data>
+  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>Botones del sistema</value></data>
+  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>Botón Inicio</value></data>
+  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>Botón Vista de tareas</value></data>
+  <data name="Taskbar_NotePhase4" xml:space="preserve"><value>Fase 4: iconos centrados posibles, barra en cada monitor (área de trabajo reservada solo en el monitor principal) y área de notificación clonada de Windows (iconos ocultos, red, volumen, batería...). Pase el cursor unos 0,5 s sobre un botón para previsualizar sus ventanas.</value></data>
+  <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
+  <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>Sin ventanas abiertas</value></data>
+  <data name="Taskbar_AutoHide" xml:space="preserve"><value>Ocultación automática (se desliza fuera de pantalla y vuelve al borde)</value></data>
+  <data name="Taskbar_PinnedHeading" xml:space="preserve"><value>Aplicaciones fijadas (barra de DeskSphere)</value></data>
+  <data name="Taskbar_AddPinned" xml:space="preserve"><value>Añadir una aplicación…</value></data>
+  <data name="Taskbar_NoPinned" xml:space="preserve"><value>Aún no hay aplicaciones fijadas. Las aplicaciones abiertas también pueden fijarse desde la barra (clic derecho).</value></data>
+  <data name="Taskbar_RemovePinned" xml:space="preserve"><value>Desfijar</value></data>
+  <data name="Taskbar_AlreadyPinned" xml:space="preserve"><value>Esta aplicación ya está fijada.</value></data>
+  <data name="Taskbar_PinnedAddedFormat" xml:space="preserve"><value>Fijado: {0}</value></data>
+  <data name="Taskbar_UnpinnedFormat" xml:space="preserve"><value>Desfijado: {0}</value></data>
+  <data name="Taskbar_OpenApp" xml:space="preserve"><value>Abrir</value></data>
+  <data name="Taskbar_PinApp" xml:space="preserve"><value>Fijar a la barra de DeskSphere</value></data>
+  <data name="Taskbar_UnpinApp" xml:space="preserve"><value>Desfijar de la barra de DeskSphere</value></data>
+  <data name="Taskbar_MinimizeWindow" xml:space="preserve"><value>Minimizar ventana</value></data>
+  <data name="Taskbar_CloseWindow" xml:space="preserve"><value>Cerrar ventana</value></data>
 </root>

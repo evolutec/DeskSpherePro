@@ -17,7 +17,6 @@ Quand vous passez de "Travail" à "Perso" (Ctrl+Win+Flèches), toutes vos icône
 
 - **Chaque bureau virtuel a ses propres icônes et son propre fond d'écran** — basculez d'un bureau à l'autre, votre bureau personnalisé  vous attend.
 - **Profils indépendants** — créez des profils (Travail, Jeux, Admin…) avec chacun son fond d'écran, ses icônes visibles et ses positions mémorisées.
-- **Barre des tâches par profil** — chaque profil a ses propres applications épinglées ; la bascule de profil applique aussi ses épinglages, sans redémarrer Explorer.
 - **Sans redémarrage d'Explorer** — les icônes apparaissent et disparaissent à la volée, aucune relance de session requise.
 - **L'application vous suit** — quand vous changez de bureau virtuel, la fenêtre de DeskSphere bascule avec vous.
 
@@ -25,16 +24,23 @@ Quand vous passez de "Travail" à "Perso" (Ctrl+Win+Flèches), toutes vos icône
 
 DeskSphere ne redirige pas le dossier Bureau (Windows ignore les changements de registre à chaud). À la place, il déplace les fichiers d'icônes entre le bureau affiché et un espace de stockage caché par profil. Explorer voit le changement en direct.
 
-## Barre des tâches par profil
+## Barre des tâches custom (phases 2-4)
 
-Windows ne propose aucune API pour filtrer les applications épinglées à la barre des tâches par profil. DeskSphere contourne cette limite : dans l'onglet **Barre des tâches**, cochez les applications du profil sélectionné, et chaque bascule de profil ré-applique ses épinglages (ajouts et retraits), sans redémarrer Explorer.
+DeskSphere embarque sa propre barre des tâches, indépendante de la barre Windows et du script tiers d'épinglage précédemment utilisé (retiré). Onglet **Barre des tâches** :
 
-- **Candidats complets** : raccourcis épinglés sous Windows et applications UWP/Store sans raccourci `.lnk` (identifiées par leur AUMID, lues depuis le blob `Taskband` et résolues via `shell:AppsFolder`, icônes comprises).
-- **Disponibles entre profils** : un épinglage défini dans un profil apparaît décoché dans les autres profils ; vous pouvez l'y ajouter, ou le retirer définitivement du profil courant avec « × ».
-- **Aperçu instantané** : une barre des tâches simulée (icônes seules) au-dessus de la grille des applications montre le rendu du profil ; les cartes d'icônes restent lisibles en thème clair comme en thème sombre, y compris pour les logos monochromes.
-- **Sources stables** : les raccourcis volatils de `User Pinned\TaskBar` ne sont jamais réutilisés tels quels (Windows les supprime au désépinglage). DeskSphere retient le raccourci du menu Démarrer correspondant, ou sa propre copie sous `%LOCALAPPDATA%\DeskSphere\TaskbarPins\`, et répare automatiquement les anciens épinglages devenus introuvables.
+- **Position** : bas, haut, gauche ou droite de l'écran (chaque moniteur en multi-écrans), avec zone de travail réservée sur l'écran principal (`SPI_SETWORKAREA`) — les fenêtres maximisées ne passent plus sous la barre ; la zone d'origine est restaurée à la désactivation et à la fermeture.
+- **Formes** : Windows 11 (pleine largeur), dock flottant centré, pilule ou classique, avec aperçu immédiat.
+- **Apparence** : couleur de fond et opacité réglables (50–100 %), réglages persistés dans `%LOCALAPPDATA%\DeskSphere\Taskbar\settings.json`.
+- **Contenu** : boutons système (DeskSphere, Affichage des tâches), épinglés propres, fenêtres ouvertes détectées en direct (icônes, clic pour activer/réduire, fenêtre au premier plan surlignée), zone de notification clonée et horloge.
+- **Applications épinglées propres (phase 3)** : épinglées depuis l'onglet (exe ou raccourci `.lnk`, cible résolue via le shell) ou par clic droit sur une fenêtre ouverte dans la barre ; aucun script tiers, aucune écriture dans le blob `Taskband` de Windows. L'indicateur sous l'icône reflète les fenêtres ouvertes correspondantes ; clic = lancer, activer ou réduire.
+- **Aperçus au survol (phase 3)** : après 400 ms, miniatures DWM en direct des fenêtres de l'application (plusieurs fenêtres = plusieurs vignettes cliquables), positionnées selon le bord de la barre.
+- **Masquage automatique (phase 3)** : la barre coulisse hors écran (bande de 2 px au bord, zone de travail libérée) et revient quand le curseur touche le bord ; elle reste affichée pendant le survol d'un aperçu.
+- **Menus contextuels** : ouvrir, épingler/désépingler, réduire et fermer les fenêtres, directement depuis les boutons.
+- **Disposition (phase 4)** : alignement des icônes à gauche ou centrées, épaisseur de la barre réglable (fine/normale/épaisse), boutons système désactivables individuellement (bouton DeskSphere, bouton Affichage des tâches qui ouvre les bureaux virtuels via `Win+Tab`).
+- **Multi-écrans (phase 4)** : une barre par moniteur quand l'option « Afficher sur tous les écrans » est active (sinon écran principal seul) ; la zone de travail n'est réservée que sur l'écran principal, l'API système n'exposant pas d'équivalent par moniteur. Le masquage automatique est indépendant par écran, et la barre suit le bureau virtuel courant (déplacement via `IVirtualDesktopManager`).
+- **Zone de notification clonée (phase 4)** : les boutons système natifs (icônes cachées, réseau, volume, batterie, Bluetooth…) sont localisés via UI Automation dans l'île XAML d'Explorer et clonés dans la barre DeskSphere par miniatures DWM du rectangle de chaque bouton ; clic = activation du bouton natif (pattern UIA, repli clic synthétique aux coordonnées du bouton natif), horloge = centre de notifications/calendrier Windows.
 
-L'épinglage et le désépinglage reposent sur le script du projet [Freenitial/Pin-Taskbar](https://github.com/Freenitial/Pin-Taskbar), intégré au dépôt sous `src/DeskSphere.Windows/Tools/` : il met à jour le blob `Taskband` et notifie Explorer (`PostMessage` `0x446`) sans le redémarrer. Merci à son auteur pour ce travail.
+La barre est désactivée par défaut (opt-in). Limites actuelles : la barre Windows reste toujours visible en dessous (sa désactivation par l'installateur, avec restauration à la désinstallation, reste à faire), pas encore de glisser-déposer ni de jump lists.
 
 ## Démarrage rapide
 

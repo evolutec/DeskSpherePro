@@ -319,12 +319,17 @@
                     <ControlTemplate TargetType="ComboBox">
                         <Grid>
                             <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" />
-                            <ToggleButton x:Name="toggleButton" Background="Transparent" BorderBrush="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-                            <ContentPresenter x:Name="contentPresenter" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left" />
-                            <Path x:Name="arrow" Data="M 0 0 L 4 4 L 8 0 Z" Fill="{DynamicResource DsMuted}" Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <Popup x:Name="PART_Popup" AllowsTransparency="True" PopupAnimation="Slide" Placement="Bottom">
-                                <Border x:Name="popupBorder" Background="{DynamicResource DsPanel}" BorderBrush="{DynamicResource DsBorder}" BorderThickness="1" CornerRadius="6">
-                                    <ScrollViewer>
+                            <ToggleButton x:Name="toggleButton" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
+                                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" />
+                            <ContentPresenter x:Name="contentPresenter" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False" />
+                            <Path x:Name="arrow" Data="M 0 0 L 4 4 L 8 0 Z" Fill="{DynamicResource DsMuted}" Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" IsHitTestVisible="False" />
+                            <Popup x:Name="PART_Popup" AllowsTransparency="True" PopupAnimation="Slide" Placement="Bottom"
+                                   PlacementTarget="{Binding ElementName=toggleButton}"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}">
+                                <Border x:Name="popupBorder" Background="{DynamicResource DsPanel}" BorderBrush="{DynamicResource DsBorder}" BorderThickness="1" CornerRadius="6"
+                                        MinWidth="{Binding ActualWidth, ElementName=toggleButton}">
+                                    <ScrollViewer CanContentScroll="True">
                                         <ItemsPresenter x:Name="ItemsPresenter" />
                                     </ScrollViewer>
                                 </Border>
