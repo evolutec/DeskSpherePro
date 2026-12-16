@@ -20,6 +20,7 @@
   <data name="Tray_Open" xml:space="preserve"><value>打开 DeskSphere</value></data>
   <data name="Tray_SwitchToProfile" xml:space="preserve"><value>切换到配置文件</value></data>
   <data name="Tray_Quit" xml:space="preserve"><value>退出 DeskSphere</value></data>
+  <data name="Tooltip_QuickSettings" xml:space="preserve"><value>快速设置</value></data>
   <data name="Tray_FailureTitle" xml:space="preserve"><value>DeskSphere — 失败</value></data>
 
   <data name="App_AlreadyRunning" xml:space="preserve"><value>DeskSphere 已在运行（通知区域）。</value></data>
@@ -30,6 +31,7 @@
   <data name="Tooltip_NewProfile" xml:space="preserve"><value>新建配置文件</value></data>
   <data name="Tooltip_SwitchProfile" xml:space="preserve"><value>切换到此配置文件</value></data>
   <data name="Tooltip_DeleteProfile" xml:space="preserve"><value>删除配置文件</value></data>
+  <data name="Tooltip_MoreOptions" xml:space="preserve"><value>更多选项</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>就绪。</value></data>
 
   <data name="Tab_Profile" xml:space="preserve"><value>配置文件</value></data>
@@ -271,6 +273,7 @@
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>第 4 阶段：图标可以居中，该栏显示在每个显示器上（仅主显示器保留工作区），通知区域从 Windows 克隆（隐藏图标、网络、音量、电池...）。将鼠标悬停约 0.5 秒在按钮上即可预览其窗口。</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>没有打开的窗口</value></data>
+  <data name="Taskbar_QuickSettingsEmpty" xml:space="preserve"><value>快速设置空</value></data>
   <data name="Taskbar_AutoHide" xml:space="preserve"><value>自动隐藏（滑出屏幕边缘，移回边缘时恢复）</value></data>
   <data name="Taskbar_PinnedHeading" xml:space="preserve"><value>已固定的应用（DeskSphere 任务栏）</value></data>
   <data name="Taskbar_AddPinned" xml:space="preserve"><value>添加应用…</value></data>

@@ -20,6 +20,7 @@
   <data name="Tray_Open" xml:space="preserve"><value>فتح DeskSphere</value></data>
   <data name="Tray_SwitchToProfile" xml:space="preserve"><value>التبديل إلى ملف تعريف</value></data>
   <data name="Tray_Quit" xml:space="preserve"><value>إنهاء DeskSphere</value></data>
+  <data name="Tooltip_QuickSettings" xml:space="preserve"><value>الإعدادات السريعة</value></data>
   <data name="Tray_FailureTitle" xml:space="preserve"><value>DeskSphere — فشل</value></data>
 
   <data name="App_AlreadyRunning" xml:space="preserve"><value>يعمل DeskSphere بالفعل (منطقة الإشعارات).</value></data>
@@ -30,6 +31,7 @@
   <data name="Tooltip_NewProfile" xml:space="preserve"><value>ملف تعريف جديد</value></data>
   <data name="Tooltip_SwitchProfile" xml:space="preserve"><value>التبديل إلى هذا الملف</value></data>
   <data name="Tooltip_DeleteProfile" xml:space="preserve"><value>حذف الملف</value></data>
+  <data name="Tooltip_MoreOptions" xml:space="preserve"><value>خيارات إضافية</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>جاهز.</value></data>
 
   <data name="Tab_Profile" xml:space="preserve"><value>الملف</value></data>
@@ -271,6 +273,7 @@
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>المرحلة 4: يمكن توسيط الأيقونات، والشريط يظهر على كل شاشة (مساحة العمل محفوظة على الشاشة الرئيسية فقط)، ومنطقة الإعلامات مستنسخة من Windows (الأيقونات المخفية والشبكة والصوت والبطارية...). مرّر المؤشر نحو 0.5 ثانية فوق زر لمعاينة نوافذه.</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>لا توجد نوافذ مفتوحة</value></data>
+  <data name="Taskbar_QuickSettingsEmpty" xml:space="preserve"><value>الإعدادات السريعة الفارغة</value></data>
   <data name="Taskbar_AutoHide" xml:space="preserve"><value>الإخفاء التلقائي (ينزلق خارج الشاشة ويعود عند الحافة)</value></data>
   <data name="Taskbar_PinnedHeading" xml:space="preserve"><value>التطبيقات المثبتة (شريط DeskSphere)</value></data>
   <data name="Taskbar_AddPinned" xml:space="preserve"><value>إضافة تطبيق…</value></data>

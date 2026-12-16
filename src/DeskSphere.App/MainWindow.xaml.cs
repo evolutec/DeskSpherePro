@@ -434,6 +434,31 @@ public partial class MainWindow : Window
             : Loc.Format("Status_ProfileDeletedForeverFormat", profile.Name));
     }
 
+    private void SwitchProfileFromProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null) return;
+        if (_orchestrator.SwitchTo(_selected)) SelectProfileBySlug(_selected.Slug);
+    }
+
+    private void DeleteProfileFromProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null) return;
+        if (_store.ListProfiles().Count <= 1) return;
+        string name = _selected.Name;
+        bool vdKept = PurgeProfile(_selected);
+        _selected = null;
+        RefreshProfiles();
+        ProfilesList.SelectedIndex = ProfilesList.Items.Count > 0 ? 0 : -1;
+        SetStatus(vdKept
+            ? Loc.Format("Status_ProfileDeletedVdKeptFormat", name)
+            : Loc.Format("Status_ProfileDeletedForeverFormat", name));
+    }
+
+    private void MoreOptionsProfileFromList_Click(object sender, RoutedEventArgs e)
+    {
+        // Placeholder: no action for now
+    }
+
     private void RefreshVirtualDesktopInfo()
     {
         if (_selected?.VirtualDesktopGuid is not { } g)

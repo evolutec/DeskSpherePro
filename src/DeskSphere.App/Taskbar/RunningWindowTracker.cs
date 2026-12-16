@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Automation;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DeskSphere.Core;
@@ -228,8 +229,18 @@ public static class RunningWindowTracker
     private const uint WM_CLOSE = 0x0010;
     private const int DWMWA_CLOAKED = 14;
     private const int GWL_EXSTYLE = -20;
+    private const int GWL_STYLE = -16;
     private const uint WS_EX_TOOLWINDOW = 0x00000080;
     private const uint WS_EX_NOACTIVATE = 0x08000000;
+    private const uint WS_EX_APPWINDOW = 0x00040000;
+
+    /// <summary>Classes des fenêtres système Windows 11 du panneau Quick Settings / Action Center.</summary>
+    private static readonly string[] QuickSettingsClasses =
+    {
+        "Windows.UI.Core.CoreWindow",
+        "Windows.UI.Core.CoreWindow.Win16",
+        "ApplicationFrameWindow",
+    };
 
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
@@ -275,12 +286,335 @@ public static class RunningWindowTracker
     [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
 
-    [DllImport("user32.dll")]
-    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
-
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
+    // ========================================================================
+    // Détection du panneau Quick Settings (Windows 11)
+    // ========================================================================
+
+/// <summary>
+    /// Vrai si le panneau Quick Settings (Action Center) de Windows 11 est actuellement
+    /// ouvert et visible. On cherche d'abord une ApplicationFrameWindow (conteneur
+    /// du QS sur Win11), puis un CoreWindow en excluant le clavier tactile.
+    /// On complète par une vérification du texte de fenêtre pour couvrir les cas
+    /// où la classe n'est pas détectée correctement.
+    /// </summary>
+    public static bool IsQuickSettingsOpen()
+    {
+        bool found = false;
+        int qsTextCount = 0;
+
+        // 1. ApplicationFrameWindow (conteneur du Quick Settings sur Windows 11)
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            string cls = GetClassOf(hwnd);
+            string text = GetWindowText(hwnd, 512);
+            if (cls.StartsWith("ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase) && !IsTouchKeyboardText(text))
+            {
+                // Vérifier aussi par texte au cas où
+                var lowerText = text.ToLowerInvariant();
+                if (lowerText.Contains("quick") || lowerText.Contains("settings") || lowerText.Contains("actioncenter") || lowerText.Contains("quicksettings"))
+                {
+                    found = true;
+                    return false;
+                }
+                // Sinon tout de même considérer ApplicationFrameWindow comme candidat
+                qsTextCount++;
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (found) return true;
+
+        // 2. Fallback CoreWindow (en excluant le clavier tactile)
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            string cls = GetClassOf(hwnd);
+            string text = GetWindowText(hwnd, 512);
+            if (cls.StartsWith("Windows.UI.Core", StringComparison.OrdinalIgnoreCase) && !IsTouchKeyboardText(text))
+            {
+                var lowerText = text.ToLowerInvariant();
+                if (lowerText.Contains("quick") || lowerText.Contains("settings") || lowerText.Contains("actioncenter") || lowerText.Contains("quicksettings"))
+                {
+                    found = true;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    /// <summary>
+    /// Énumère les fenêtres visibles et logue leur classe/titre pour diagnostic
+    /// (utile pour identifier la fenêtre du panneau Quick Settings).
+    /// </summary>
+    public static int LogVisibleWindows()
+    {
+        int count = 0;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            count++;
+            string cls = GetClassOf(hwnd);
+            string text = GetWindowText(hwnd, 512);
+            FileLog.Write("taskbar", $"[{count}] class='{cls}' text='{text}'");
+            return true;
+        }, IntPtr.Zero);
+        return count;
+    }
+
+    public static string GetClassOfPublic(IntPtr hwnd) => GetClassOf(hwnd);
+
+    public static bool IsQuickSettingsClassPublic(string className) => IsQuickSettingsClass(className);
+
+    /// <summary>
+    /// Tente de fermer le panneau Quick Settings par UI Automation (recherche dans
+    /// l'arbre UI complet). Cible l'élément dont le ClassName ou le Name contient
+    /// 'Quick Settings', 'QuickSettings', 'Action Center' ou 'ActionCenter'.
+    /// Retourne true si la fermeture a été initiée.
+    /// </summary>
+    private static bool CloseQuickSettingsViaUia()
+    {
+        try
+        {
+            var root = AutomationElement.RootElement;
+            if (root == null) return false;
+
+            // 1. Chercher d'abord par ClassName ControlCenterWindow (la vraie classe QS Win11)
+            var element = root.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ClassNameProperty, "ControlCenterWindow"));
+
+            // 2. Si non trouvé, chercher par Name contenant Quick Settings / Action Center
+            if (element == null)
+            {
+                var all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                foreach (AutomationElement child in all)
+                {
+                    var childName = child.Current.Name as string;
+                    if (childName != null && (childName.Contains("Quick Settings") ||
+                                              childName.Contains("QuickSettings") ||
+                                              childName.Contains("Action Center") ||
+                                              childName.Contains("ActionCenter")))
+                    {
+                        element = child;
+                        break;
+                    }
+                }
+            }
+
+            if (element == null) return false;
+
+            // 3. Vérifier que ce n'est pas le clavier tactile
+            var name = element.Current.Name;
+            var cls = element.Current.ClassName;
+            var lowerName = (name ?? "").ToLowerInvariant();
+            var lowerCls = (cls ?? "").ToLowerInvariant();
+
+            if (lowerName.Contains("clavier") || lowerName.Contains("entrée") ||
+                lowerCls.Contains("clavier") || lowerCls.Contains("entrée"))
+            {
+                FileLog.Write("taskbar", "QS close: ignoré clavier tactile détecté via UIA");
+                return false;
+            }
+
+            // 4. Essayer de fermer via WindowPattern
+            var windowPattern = element.GetCurrentPattern(WindowPattern.Pattern) as WindowPattern;
+            if (windowPattern != null)
+            {
+                windowPattern.Close();
+                FileLog.Write("taskbar", $"QS close: fermeture via UIA (WindowPattern) - Class='{cls}' Name='{name}'");
+                return true;
+            }
+
+            // 5. Fallback : SendMessage WM_SYSCOMMAND sur l'hwnd UIA
+            var h = element.Current.NativeWindowHandle;
+            if (h != IntPtr.Zero)
+            {
+                const uint SC_CLOSE = 0xF0F0;
+                SendMessage(h, 0x0112, (IntPtr)SC_CLOSE, IntPtr.Zero);
+                FileLog.Write("taskbar", $"QS close: WM_SYSCOMMAND sur hwnd={h}");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"QS close: UIA erreur : {ex.Message}");
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Tente de fermer la fenêtre Quick Settings par énumération Win32 (EnumWindows).
+    /// Retourne true si une fenêtre a été fermée.
+    /// </summary>
+    private static bool CloseQuickSettingsViaWin32()
+    {
+        bool closed = false;
+        const int SW_HIDE = 0;
+        const uint SC_CLOSE = 0xF0F0; // System command for close
+        
+        // 0. Cible prioritaire : ControlCenterWindow (la classe réelle du panneau QS Win11)
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            string cls = GetClassOf(hwnd);
+            if (cls.Equals("ControlCenterWindow", StringComparison.OrdinalIgnoreCase))
+            {
+                FileLog.Write("taskbar", $"QS close: tentative fermeture ControlCenterWindow class='{cls}'");
+                SendMessage(hwnd, 0x0112, (IntPtr)SC_CLOSE, IntPtr.Zero); // WM_SYSCOMMAND
+                ShowWindow(hwnd, SW_HIDE);
+                closed = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (closed) return true;
+
+        // 1. CoreWindow (en excluant le clavier tactile)
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            string cls = GetClassOf(hwnd);
+            string text = GetWindowText(hwnd, 512);
+            if (cls.StartsWith("Windows.UI.Core", StringComparison.OrdinalIgnoreCase) && !IsTouchKeyboardText(text))
+            {
+                FileLog.Write("taskbar", $"QS close: tentative fermeture CoreWindow class='{cls}' text='{text}'");
+                SendMessage(hwnd, 0x0112, (IntPtr)SC_CLOSE, IntPtr.Zero);
+                ShowWindow(hwnd, SW_HIDE);
+                closed = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (closed) return true;
+
+        // 2. ApplicationFrameWindow (conteneur du Quick Settings sur Win11)
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            string cls = GetClassOf(hwnd);
+            string text = GetWindowText(hwnd, 512);
+            if (cls.StartsWith("ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase) && !IsTouchKeyboardText(text))
+            {
+                FileLog.Write("taskbar", $"QS close: tentative fermeture ApplicationFrameWindow class='{cls}' text='{text}'");
+                SendMessage(hwnd, 0x0112, (IntPtr)SC_CLOSE, IntPtr.Zero); // WM_SYSCOMMAND
+                ShowWindow(hwnd, SW_HIDE);
+                closed = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return closed;
+    }
+
+    /// <summary>
+    /// Tente de fermer la fenêtre Quick Settings. Priorité : UI Automation, puis Win32.
+    /// </summary>
+    public static bool CloseQuickSettingsWindow()
+    {
+        // 1. Essayer d'abord par UI Automation (peut trouver fenêtres enfants, non top-level)
+        if (CloseQuickSettingsViaUia()) return true;
+
+        // 2. Fallback : énumération Win32 des fenêtres top-level
+        return CloseQuickSettingsViaWin32();
+    }
+
+    /// <summary>
+    /// Log toutes les fenêtres visibles candidates pour diagnostic (appelé au clic QS).
+    /// </summary>
+    public static void LogQuickSettingsCandidates()
+    {
+        int count = 0;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            count++;
+            string cls = GetClassOf(hwnd);
+            string text = GetWindowText(hwnd, 512);
+            FileLog.Write("taskbar", $"[All {count}] class='{cls}' text='{text}' hwnd={hwnd}");
+            return true;
+        }, IntPtr.Zero);
+    }
+
+    /// <summary>
+    /// Retourne true si le texte de la fenêtre correspond au clavier tactile /
+    /// expérience d'entrée Windows (qui utilise aussi Windows.UI.Core.CoreWindow
+    /// mais n'est pas le panneau Quick Settings). Robuste aux apostrophes
+    /// typographiques (U+2019) vs droites (U+0027).
+    /// </summary>
+    private static bool IsTouchKeyboardText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        var lower = text.ToLowerInvariant();
+        // Remplace les apostrophes typographiques par des apostrophes droites
+        // pour éviter les problèmes de correspondance.
+        string normalized = lower.Replace('\u2019', '\'').Replace('\u2018', '\'');
+        return normalized.Contains("entrée") ||
+               normalized.Contains("entree") ||
+               normalized.Contains("input") ||
+               normalized.Contains("tactile") ||
+               normalized.Contains("keyboard") ||
+               normalized.Contains("clavier");
+    }
+
+    private static string GetClassOf(IntPtr hwnd)
+    {
+        var sb = new StringBuilder(256);
+        GetClassName(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    private static bool IsQuickSettingsClass(string className)
+    {
+        if (string.IsNullOrEmpty(className)) return false;
+        // Windows 11 : le panneau Quick Settings / Action Center est géré par
+        // une fenêtre de classe ControlCenterWindow (processus ShellHost).
+        // On accepte aussi les classes connues antérieures pour couvrir d'autres builds.
+        return className.StartsWith("Windows.UI.Core", StringComparison.OrdinalIgnoreCase) ||
+               className.StartsWith("ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase) ||
+               className.Equals("QuickSettings", StringComparison.OrdinalIgnoreCase) ||
+               className.Equals("SystemSettings", StringComparison.OrdinalIgnoreCase) ||
+               className.Equals("ControlCenterWindow", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Énumère les fenêtres visibles et logue leur classe pour diagnostic.</summary>
+    public static int LogVisibleWindowClasses()
+    {
+        int count = 0;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            if (!IsWindow(hwnd)) return true;
+            count++;
+            FileLog.Write("taskbar", $"[{count}] class='{GetClassOf(hwnd)}' text='{GetWindowText(hwnd, 512)}'");
+            return true;
+        }, IntPtr.Zero);
+        return count;
+    }
+
+    private static string GetWindowText(IntPtr hwnd, int max)
+    {
+        var sb = new StringBuilder(max);
+        GetWindowText(hwnd, sb, max);
+        return sb.ToString();
+    }
 }

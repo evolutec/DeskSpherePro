@@ -20,6 +20,7 @@
   <data name="Tray_Open" xml:space="preserve"><value>Abrir DeskSphere</value></data>
   <data name="Tray_SwitchToProfile" xml:space="preserve"><value>Cambiar al perfil</value></data>
   <data name="Tray_Quit" xml:space="preserve"><value>Salir de DeskSphere</value></data>
+  <data name="Tooltip_QuickSettings" xml:space="preserve"><value>Configuración rápida</value></data>
   <data name="Tray_FailureTitle" xml:space="preserve"><value>DeskSphere — error</value></data>
 
   <data name="App_AlreadyRunning" xml:space="preserve"><value>DeskSphere ya se está ejecutando (área de notificación).</value></data>
@@ -30,6 +31,7 @@
   <data name="Tooltip_NewProfile" xml:space="preserve"><value>Nuevo perfil</value></data>
   <data name="Tooltip_SwitchProfile" xml:space="preserve"><value>Cambiar a este perfil</value></data>
   <data name="Tooltip_DeleteProfile" xml:space="preserve"><value>Eliminar perfil</value></data>
+  <data name="Tooltip_MoreOptions" xml:space="preserve"><value>Más opciones</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>Listo.</value></data>
 
   <data name="Tab_Profile" xml:space="preserve"><value>Perfil</value></data>
@@ -271,6 +273,7 @@
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>Fase 4: iconos centrados posibles, barra en cada monitor (área de trabajo reservada solo en el monitor principal) y área de notificación clonada de Windows (iconos ocultos, red, volumen, batería...). Pase el cursor unos 0,5 s sobre un botón para previsualizar sus ventanas.</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>Sin ventanas abiertas</value></data>
+  <data name="Taskbar_QuickSettingsEmpty" xml:space="preserve"><value>Configuración rápida vacía</value></data>
   <data name="Taskbar_AutoHide" xml:space="preserve"><value>Ocultación automática (se desliza fuera de pantalla y vuelve al borde)</value></data>
   <data name="Taskbar_PinnedHeading" xml:space="preserve"><value>Aplicaciones fijadas (barra de DeskSphere)</value></data>
   <data name="Taskbar_AddPinned" xml:space="preserve"><value>Añadir una aplicación…</value></data>

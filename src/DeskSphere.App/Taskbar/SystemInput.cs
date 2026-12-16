@@ -35,6 +35,30 @@ public static class SystemInput
         return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>()) > 0;
     }
 
+    /// <summary>Bascule les paramètres rapides Windows via Win+A.</summary>
+    public static bool ToggleQuickSettings()
+    {
+        var inputs = new[]
+        {
+            KeyboardInput(VK_LWIN, keyUp: false),
+            KeyboardInput(VK_A, keyUp: false),
+            KeyboardInput(VK_A, keyUp: true),
+            KeyboardInput(VK_LWIN, keyUp: true),
+        };
+        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+        if (sent == inputs.Length) return true;
+
+        int error = Marshal.GetLastWin32Error();
+        if (sent > 0)
+        {
+            var release = new[] { KeyboardInput(VK_A, keyUp: true), KeyboardInput(VK_LWIN, keyUp: true) };
+            if (SendInput((uint)release.Length, release, Marshal.SizeOf<Input>()) != release.Length)
+                DeskSphere.Core.FileLog.Write("taskbar", "QS : relâchement des touches synthétiques incomplet");
+        }
+        DeskSphere.Core.FileLog.Write("taskbar", $"QS : raccourci Win+A incomplet ({sent}/{inputs.Length}, erreur Win32 {error})");
+        return false;
+    }
+
     /// <summary>Clic (gauche ou droit) aux coordonnées physiques écran données.</summary>
     public static bool ClickAt(int xPx, int yPx, bool rightButton)
     {
@@ -85,6 +109,7 @@ public static class SystemInput
     private const int INPUT_MOUSE = 0;
     private const int INPUT_KEYBOARD = 1;
     private const ushort VK_TAB = 0x09;
+    private const ushort VK_A = 0x41;
     private const ushort VK_LWIN = 0x5B;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;

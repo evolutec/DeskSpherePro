@@ -20,6 +20,7 @@
   <data name="Tray_Open" xml:space="preserve"><value>Open DeskSphere</value></data>
   <data name="Tray_SwitchToProfile" xml:space="preserve"><value>Switch to profile</value></data>
   <data name="Tray_Quit" xml:space="preserve"><value>Quit DeskSphere</value></data>
+  <data name="Tooltip_QuickSettings" xml:space="preserve"><value>Quick Settings</value></data>
   <data name="Tray_FailureTitle" xml:space="preserve"><value>DeskSphere — error</value></data>
 
   <data name="App_AlreadyRunning" xml:space="preserve"><value>DeskSphere is already running (notification area).</value></data>
@@ -30,6 +31,7 @@
   <data name="Tooltip_NewProfile" xml:space="preserve"><value>New profile</value></data>
   <data name="Tooltip_SwitchProfile" xml:space="preserve"><value>Switch to this profile</value></data>
   <data name="Tooltip_DeleteProfile" xml:space="preserve"><value>Delete profile</value></data>
+  <data name="Tooltip_MoreOptions" xml:space="preserve"><value>More options</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>Ready.</value></data>
 
   <data name="Tab_Profile" xml:space="preserve"><value>Profile</value></data>
@@ -271,6 +273,7 @@
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>Phase 4: icons can be centered, the bar appears on every monitor (work area reserved on the primary monitor only), and the notification area is cloned from Windows (hidden icons, network, volume, battery...). Hover a button about 0.5 s to preview its windows.</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>No open window</value></data>
+  <data name="Taskbar_QuickSettingsEmpty" xml:space="preserve"><value>Quick Settings empty</value></data>
   <data name="Taskbar_AutoHide" xml:space="preserve"><value>Auto-hide (slides away, reappears at the screen edge)</value></data>
   <data name="Taskbar_PinnedHeading" xml:space="preserve"><value>Pinned applications (DeskSphere taskbar)</value></data>
   <data name="Taskbar_AddPinned" xml:space="preserve"><value>Add an application…</value></data>

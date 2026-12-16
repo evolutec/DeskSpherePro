@@ -145,7 +145,7 @@
         <Style TargetType="{x:Type Button}" x:Key="Ds.Button.Ghost" BasedOn="{StaticResource Ds.Button.Base}">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource DsMuted}" />
+            <Setter Property="Foreground" Value="{DynamicResource DsForeground}" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{DynamicResource DsAccentSoft}" />

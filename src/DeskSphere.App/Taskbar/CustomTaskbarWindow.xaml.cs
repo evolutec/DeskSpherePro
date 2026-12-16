@@ -49,7 +49,7 @@ public partial class CustomTaskbarWindow : Window
     private static readonly Brush FlyoutAccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x7F, 0xDB, 0xFF)));
     private static readonly Brush FlyoutMutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xA7, 0xB0, 0xBE)));
 
-    private enum TrayKind { Volume, Battery, Network, Hidden, Other }
+    private enum TrayKind { Volume, Battery, Network, Hidden, QuickSettings, Other }
 
     private sealed record IconDescriptor(string Token, string Kind, Func<Button> Factory, long StableOrder = long.MaxValue);
 
@@ -1902,6 +1902,20 @@ public partial class CustomTaskbarWindow : Window
             });
         }
 
+        // Icône synthétique Quick Settings : cercle qui ouvre le panneau
+        // Quick Settings de Windows 11 (Win+A) depuis la zone de notification custom.
+        buttons.Add(new TrayButtonInfo(
+            Loc.Get("Tooltip_QuickSettings"),
+            "SystemTray.QuickSettings",
+            default,
+            default,
+            IntPtr.Zero,
+            null,
+            0)
+        {
+            IsRegistryOnly = true,
+        });
+
         string signature = string.Join("|", buttons.Select(b => b.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
         if (signature == _traySignature) return;
         // Aucun bouton trouvé (ex : Shell_TrayWnd du nouveau bureau pas encore
@@ -2027,7 +2041,7 @@ public partial class CustomTaskbarWindow : Window
                 ctxMenu.Items.Add(openItem);
                 button.ContextMenu = ctxMenu;
             }
-            else if (trayButton.IsRegistryOnly)
+            else if (trayButton.IsRegistryOnly && !captured.ClassName.Contains("QuickSettings"))
             {
                 var ctxMenu = new ContextMenu();
                 var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
@@ -2145,6 +2159,12 @@ public partial class CustomTaskbarWindow : Window
             (name.Contains("cach") || name.Contains("hidden") || name.Contains("afficher") || name.Contains("show")))
             return TrayKind.Hidden;
 
+        // Icône synthétique Quick Settings : cercle qui ouvre le panneau
+        // Quick Settings de Windows 11 (Win+A) depuis la zone de notification custom.
+        if (cls.Contains("QuickSettings") ||
+            (name.Contains("quick") || name.Contains("settings") || name.Contains("actioncenter")))
+            return TrayKind.QuickSettings;
+
         // Chevron « afficher les icônes cachées » (FR: « Afficher les icônes
         // cachées », EN: « Show hidden icons ») : StripDiacritics transforme
         // « cachées » en « cachees » -> « cacher » ne matche pas, utiliser « cach ».
@@ -2186,6 +2206,9 @@ public partial class CustomTaskbarWindow : Window
         if (name.Contains("Volume") || cls.Contains("OmniButtonCenter")) return "🔊";
         if (name.Contains("batter") || name.Contains("Batter") || name.Contains("Puissance")) return "🔋";
         if (cls.Contains("AccentButton")) return "📶";
+        // Icône synthétique Quick Settings : cercle.
+        if (cls.Contains("QuickSettings") ||
+            (name.Contains("quick") || name.Contains("settings") || name.Contains("actioncenter"))) return "⚪";
         return name.Length > 0 ? name[..1] : "?";
     }
 
@@ -2201,6 +2224,15 @@ public partial class CustomTaskbarWindow : Window
         }
 
         string key = $"{kind}:{button.ClassName}:{button.Name}";
+
+        // Quick Settings : panneau natif Windows 11 (pas notre flyout). Un clic
+        // l'ouvre/rouvre le natif ; Réseau / Batterie / Son ouvrent leurs flyouts
+        // maison avec leur propre toggle (IsOpenFor).
+        if (kind == TrayKind.QuickSettings)
+        {
+            OpenQuickSettings();
+            return;
+        }
 
         if (_trayFlyout is not null && _trayFlyout.IsOpenFor(key))
         {
@@ -2252,6 +2284,17 @@ public partial class CustomTaskbarWindow : Window
                 }
                 break;
         }
+    }
+
+    private void OpenQuickSettings()
+    {
+        try
+        {
+            CloseTrayFlyout();
+            if (SystemInput.ToggleQuickSettings())
+                FileLog.Write("taskbar", "QS : raccourci Win+A envoyé");
+        }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Toggle Quick Settings échoué : {ex.Message}"); }
     }
 
     private TrayFlyoutWindow Flyout => _trayFlyout ??= new TrayFlyoutWindow();
