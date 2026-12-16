@@ -127,6 +127,46 @@ public static class NativeTrayService
         return false;
     }
 
+    /// <summary>Aligne la bulle native des icônes cachées sur la barre DeskSphere.</summary>
+    public static bool PositionOverflowWindow(PixelRect monitor, PixelRect bar, TaskbarPosition position)
+    {
+        IntPtr hwnd = FindOverflowWindow(monitor);
+        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out Rect rect)) return false;
+
+        int width = Math.Max(1, rect.Right - rect.Left);
+        int height = Math.Max(1, rect.Bottom - rect.Top);
+        const int gap = 8;
+        int left, top;
+        switch (position)
+        {
+            case TaskbarPosition.Top:
+                left = bar.Right - width;
+                top = bar.Bottom + gap;
+                break;
+            case TaskbarPosition.Left:
+                left = bar.Right + gap;
+                top = bar.Bottom - height;
+                break;
+            case TaskbarPosition.Right:
+                left = bar.Left - width - gap;
+                top = bar.Bottom - height;
+                break;
+            default:
+                left = bar.Right - width;
+                top = bar.Top - height - gap;
+                break;
+        }
+
+        left = Math.Clamp(left, monitor.Left, Math.Max(monitor.Left, monitor.Right - width));
+        top = Math.Clamp(top, monitor.Top, Math.Max(monitor.Top, monitor.Bottom - height));
+        bool moved = SetWindowPos(hwnd, HwndTopmost, left, top, width, height, SwpNoActivate | SwpShowWindow);
+        if (moved)
+            FileLog.Write("taskbar", $"Bulle d'icônes cachées alignée : ({left},{top}) {width}x{height}, barre={bar}");
+        else
+            FileLog.Write("taskbar", $"Alignement de la bulle d'icônes cachées refusé (erreur Win32 {Marshal.GetLastWin32Error()}) hwnd={hwnd}");
+        return moved;
+    }
+
     private static bool InvokeElement(AutomationElement element)
     {
         try
@@ -153,6 +193,9 @@ public static class NativeTrayService
         var result = new List<LocatedButton>();
         IntPtr bridge = FindBridgeForMonitor(monitorPx, out PixelRect bridgeRect, out IntPtr trayWindow);
         if (bridge == IntPtr.Zero) return result;
+        PixelRect trayRect = bridgeRect;
+        if (GetWindowRect(trayWindow, out Rect trayBounds))
+            trayRect = new PixelRect(trayBounds.Left, trayBounds.Top, trayBounds.Right, trayBounds.Bottom);
 
         AutomationElement root;
         try { root = AutomationElement.FromHandle(bridge); }
@@ -188,17 +231,12 @@ public static class NativeTrayService
                     (int)Math.Round(bounds.Y),
                     (int)Math.Round(bounds.X + bounds.Width),
                     (int)Math.Round(bounds.Y + bounds.Height));
-                var relative = new PixelRect(
-                    physical.Left - bridgeRect.Left,
-                    physical.Top - bridgeRect.Top,
-                    physical.Right - bridgeRect.Left,
-                    physical.Bottom - bridgeRect.Top);
+                var relative = RelativeTo(physical, trayRect);
                 // Les boutons de groupe (réseau/volume/batterie fragmentés en un seul
                 // bouton OmniButton sur certains builds) restent tels quels : le clic
                 // tombe sur le fragment cliqué via le centre du rect.
-                // Source DWM = Shell_TrayWnd (top-level) : le pont XAML est une fenêtre
-                // enfant, DwmRegisterThumbnail refuse les sources non top-level (E_INVALIDARG).
-                // Le pont occupe tout le tray, les coordonnées relatives restent valables.
+                // Source DWM et clic synthétique = Shell_TrayWnd (top-level) : les
+                // coordonnées doivent donc être relatives à sa fenêtre, pas à l'enfant XAML.
                 result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, trayWindow), element));
             }
             catch { /* élément disparu pendant l'énumération */ }
@@ -237,11 +275,10 @@ public static class NativeTrayService
                             (int)Math.Round(bounds.Y),
                             (int)Math.Round(bounds.X + bounds.Width),
                             (int)Math.Round(bounds.Y + bounds.Height));
-                        var relative = new PixelRect(
-                            physical.Left - bridgeRect.Left,
-                            physical.Top - bridgeRect.Top,
-                            physical.Right - bridgeRect.Left,
-                            physical.Bottom - bridgeRect.Top);
+                        PixelRect overflowRect = physical;
+                        if (GetWindowRect(overflowWindow, out Rect overflowBounds))
+                            overflowRect = new PixelRect(overflowBounds.Left, overflowBounds.Top, overflowBounds.Right, overflowBounds.Bottom);
+                        var relative = RelativeTo(physical, overflowRect);
                         result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, overflowWindow), element));
                     }
                     catch { /* élément disparu pendant l'énumération */ }
@@ -319,7 +356,8 @@ public static class NativeTrayService
             string className = cls.ToString();
             // TopLevelWindowForOverflowXamlIsland est la fenêtre XAML hébergeant les
             // icônes cachées de la zone de notification sur Windows 11.
-            if (!className.Contains("OverflowXamlIsland") && className != "NotifyIconOverflowWindow") return true;
+            if (!className.Contains("OverflowXamlIsland", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(className, "NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase)) return true;
             if (!GetWindowRect(hwnd, out Rect rect)) return true;
             long intersection = IntersectionArea(rect, monitorPx);
             if (intersection > bestIntersection)
@@ -341,6 +379,12 @@ public static class NativeTrayService
         if (right <= left || bottom <= top) return 0;
         return (long)(right - left) * (bottom - top);
     }
+
+    private static PixelRect RelativeTo(PixelRect rect, PixelRect origin) => new(
+        rect.Left - origin.Left,
+        rect.Top - origin.Top,
+        rect.Right - origin.Left,
+        rect.Bottom - origin.Top);
 
     private delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
 
@@ -364,4 +408,11 @@ public static class NativeTrayService
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    private static readonly IntPtr HwndTopmost = new(-1);
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpShowWindow = 0x0040;
 }

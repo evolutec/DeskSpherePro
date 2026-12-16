@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using DeskSphere.Core;
@@ -53,6 +54,14 @@ public partial class WidgetWindow : Window
             FileLog.Write("widget", $"WebView2 échec : {ex.Message}");
         }
     }
+
+        private void WidgetWindow_Closing(object sender, CancelEventArgs e)
+        {
+            // Fermer la fenêtre principale = minimiser en zone de notification (tray)
+            // au lieu de quitter l'application.
+            e.Cancel = true;
+            Hide();
+        }
 
     private const string ClockWidgetHtml = """
         <!doctype html>

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using DeskSphere.Core;
 
 namespace DeskSphere.App.Taskbar;
 
@@ -19,10 +20,15 @@ public sealed record RunningWindow(IntPtr Handle, string Title, string? IconPath
 /// </summary>
 public static class RunningWindowTracker
 {
+    private static readonly Lazy<IVirtualDesktopManagerPublic?> VirtualDesktopManager = new(CreateVirtualDesktopManager);
+
     private static readonly HashSet<string> ExcludedClasses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
         "Windows.UI.Core.CoreWindow", "DVshellWindow", "NotifyIconOverflowWindow",
+        "CustomTaskbarWindow", // Notre barre des tâches custom (1 par moniteur)
+        "MainWindow",          // Fenêtre de réglages DeskSphere
+        "WidgetWindow",        // Fenêtre principale DeskSphere (widget)
     };
 
     private static readonly Dictionary<string, ImageSource?> IconCache = new(StringComparer.OrdinalIgnoreCase);
@@ -33,18 +39,41 @@ public static class RunningWindowTracker
         int ownPid = Environment.ProcessId;
         EnumWindows((hwnd, _) =>
         {
-            if (!IsWindowVisible(hwnd)) return true;
+            // Fenêtres minimisées (IsIconic) ne sont PAS IsWindowVisible, mais on veut les inclure.
+            // Fenêtres sur un autre bureau virtuel sont cloaked (DWMWA_CLOAKED) - on les exclut.
+            bool isMinimized = IsIconic(hwnd);
+            bool isVisible = IsWindowVisible(hwnd);
+            if (!isVisible && !isMinimized) return true;
+
+            // Une fenêtre minimisée sur un autre bureau peut elle aussi être cloaked.
+            // Vérifier son bureau via l'API publique plutôt que de déduire le bureau
+            // courant de son état minimisé/cloaked.
+            bool? isOnCurrentDesktop = IsOnCurrentVirtualDesktop(hwnd);
+            if (isOnCurrentDesktop == false) return true;
+
+            // Exclure les tool windows (fenêtres sans bouton dans la barre, ex: tooltips, popups)
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TOOLWINDOW) != 0) return true;
+            if ((exStyle & WS_EX_NOACTIVATE) != 0) return true;
+
             // Fenêtres cloaked = sur un autre bureau virtuel (ou en arrière-plan système) :
             // DWM n'y compose aucune miniature (aperçu noir/vide, ex. Chrome sur un autre bureau).
             // Comme la barre native, on ne montre que les fenêtres du bureau courant.
-            if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+            // MAIS on garde les fenêtres minimisées (IsIconic) : elles sont cloaked mais on
+            // veut les afficher dans la barre pour permettre l'aperçu via le cache.
+            if (DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+            {
+                if (!isMinimized) return true; // Cloaked pour une autre raison : DWM ne peut pas l'afficher.
+                // Fenêtre réduite sur le bureau courant : la garder pour l'icône/cache d'aperçu.
+            }
             if (GetWindowTextLength(hwnd) <= 0) return true;
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == 0 || (int)pid == ownPid) return true;
 
             var className = new StringBuilder(256);
             GetClassName(hwnd, className, className.Capacity);
             if (ExcludedClasses.Contains(className.ToString())) return true;
+
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0 || (int)pid == ownPid) return true; // Exclure TOUTES nos fenêtres (barre, réglages, widget)
 
             var title = new StringBuilder(512);
             GetWindowText(hwnd, title, title.Capacity);
@@ -88,12 +117,12 @@ public static class RunningWindowTracker
 
     public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
 
-    /// <summary>Comportement type Windows 11 : active la fenêtre, ou la réduit si elle est déjà au premier plan.</summary>
+    /// <summary>Toggle Windows 11 : si la fenêtre est réduite, la restaurer ; si visible (restaurée ou maximisée), la minimiser.</summary>
     public static void ActivateOrMinimize(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
-        if (GetForegroundWindow() == hwnd) Minimize(hwnd);
-        else Activate(hwnd);
+        if (IsIconic(hwnd)) Activate(hwnd);      // réduite → restaurer/agrandir
+        else Minimize(hwnd);                      // visible → minimiser
     }
 
     public static void Minimize(IntPtr hwnd)
@@ -149,10 +178,52 @@ public static class RunningWindowTracker
         return result;
     }
 
+    private static IVirtualDesktopManagerPublic? CreateVirtualDesktopManager()
+    {
+        try
+        {
+            var type = Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"), throwOnError: false);
+            return type is null ? null : (IVirtualDesktopManagerPublic?)Activator.CreateInstance(type);
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"IVirtualDesktopManager indisponible : {ex.Message}");
+            return null;
+        }
+    }
+
+    private static bool? IsOnCurrentVirtualDesktop(IntPtr hwnd)
+    {
+        try
+        {
+            var manager = VirtualDesktopManager.Value;
+            if (manager is null) return null;
+            int hr = manager.IsWindowOnCurrentVirtualDesktop(hwnd, out bool isOnCurrentDesktop);
+            return hr >= 0 ? isOnCurrentDesktop : null;
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Vérification bureau virtuel échouée pour 0x{hwnd.ToInt64():X} : {ex.Message}");
+            return null;
+        }
+    }
+
+    [ComImport]
+    [Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IVirtualDesktopManagerPublic
+    {
+        [PreserveSig]
+        int IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow, [MarshalAs(UnmanagedType.Bool)] out bool onCurrentDesktop);
+    }
+
     private const int SW_RESTORE = 9;
     private const int SW_MINIMIZE = 6;
     private const uint WM_CLOSE = 0x0010;
     private const int DWMWA_CLOAKED = 14;
+    private const int GWL_EXSTYLE = -20;
+    private const uint WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint WS_EX_NOACTIVATE = 0x08000000;
 
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
@@ -179,6 +250,9 @@ public static class RunningWindowTracker
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hwnd, int nIndex);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hwnd, int command);

@@ -68,6 +68,9 @@ public sealed class NativeTaskbarHiderService : IDisposable
     /// <summary>Délai avant le premier masquage : laisse la capture async des icônes tray se terminer sur la source encore visible.</summary>
     private DateTime _hideReadyAtUtc = DateTime.MinValue;
 
+    /// <summary>Notifie l'hôte après un changement d'enregistrement AppBar natif (masquage/restauration).</summary>
+    public event Action? AppBarStateChanged;
+
     public NativeTaskbarHiderService()
     {
         _timer.Tick += (_, _) => Evaluate();
@@ -249,6 +252,7 @@ public sealed class NativeTaskbarHiderService : IDisposable
             ShowWindow(hwnd, SwHide);
 
             state.Hidden = true;
+            AppBarStateChanged?.Invoke();
             if (logIt)
                 FileLog.Write("taskbar", $"Barre native masquée (moniteur {monitor.Left},{monitor.Top} {monitor.Width}x{monitor.Height}, bord {state.OriginalEdge})");
         }
@@ -280,7 +284,9 @@ public sealed class NativeTaskbarHiderService : IDisposable
                 SHAppBarMessage(AbmSetPos, ref setPos);
             }
 
+            bool wasHidden = state.Hidden;
             state.Hidden = false;
+            if (wasHidden) AppBarStateChanged?.Invoke();
             FileLog.Write("taskbar", $"Barre native restaurée ({hwnd})");
         }
         catch (Exception ex)

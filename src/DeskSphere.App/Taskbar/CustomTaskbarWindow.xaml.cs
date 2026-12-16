@@ -15,6 +15,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using System.Runtime.InteropServices;
 using DeskSphere.App.Localization;
 using DeskSphere.Core;
 using DeskSphere.Core.Taskbar;
@@ -35,8 +36,8 @@ namespace DeskSphere.App.Taskbar;
 /// </summary>
 public partial class CustomTaskbarWindow : Window
 {
-    private const double PreviewWidthDip = 300;
-    private const double PreviewHeightDip = 210;
+    private const double PreviewWidthDip = 420;
+    private const double PreviewHeightDip = 300;
     private const double PreviewGapDip = 8;
 
     private static readonly Brush HighlightBrush = Freeze(new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)));
@@ -45,10 +46,12 @@ public partial class CustomTaskbarWindow : Window
     private static readonly Brush SeparatorBrush = Freeze(new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)));
     private static readonly Brush TransparentBrush = Freeze(new SolidColorBrush(Colors.Transparent));
     private static readonly Brush FlyoutButtonBrush = Freeze(new SolidColorBrush(Color.FromArgb(255, 46, 52, 70)));
+    private static readonly Brush FlyoutAccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x7F, 0xDB, 0xFF)));
+    private static readonly Brush FlyoutMutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xA7, 0xB0, 0xBE)));
 
     private enum TrayKind { Volume, Battery, Network, Hidden, Other }
 
-    private sealed record IconDescriptor(string Token, string Kind, Func<Button> Factory);
+    private sealed record IconDescriptor(string Token, string Kind, Func<Button> Factory, long StableOrder = long.MaxValue);
 
     private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _windowsTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
@@ -56,6 +59,8 @@ public partial class CustomTaskbarWindow : Window
     private readonly DispatcherTimer _previewHideTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly DispatcherTimer _trayTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _syntheticRestoreTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    private readonly DispatcherTimer _foregroundCaptureTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _dragDelayTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     private readonly List<ThumbnailPreviewWindow> _previews = new();
     private readonly Dictionary<string, string> _resolvedTargets = new(StringComparer.OrdinalIgnoreCase);
@@ -79,6 +84,8 @@ public partial class CustomTaskbarWindow : Window
     private TextBlock? _clock;
     private TrayFlyoutWindow? _trayFlyout;
     private string _windowsSignature = "\0not-built";
+    private readonly Dictionary<long, long> _runningWindowOrder = new();
+    private long _nextRunningWindowOrder;
     private string _traySignature = "\0not-built";
     /// <summary>Barre native cachée par l'hôte : ne plus interroger UIA (source cloaked, timeouts ~60 s).</summary>
     private bool _nativeHidden;
@@ -143,6 +150,7 @@ public partial class CustomTaskbarWindow : Window
         _clockTimer.Tick += (_, _) => UpdateClock();
         _windowsTimer.Tick += (_, _) => RefreshRunningWindows();
         _trayTimer.Tick += (_, _) => RefreshTrayIcons();
+        _foregroundCaptureTimer.Tick += (_, _) => CaptureForegroundWindow();
         _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); ShowPendingPreview(); };
         _previewHideTimer.Tick += (_, _) => { _previewHideTimer.Stop(); HidePreviews(); };
         _syntheticRestoreTimer.Tick += (_, _) =>
@@ -153,6 +161,31 @@ public partial class CustomTaskbarWindow : Window
                 _restoreAfterSyntheticClick = false;
                 try { Show(); } catch { /* fenêtre déjà fermée */ }
                 RefreshTrayIcons();
+            }
+        };
+        _dragDelayTimer.Tick += (_, _) =>
+        {
+            _dragDelayTimer.Stop();
+            if (_dragButton is not null && !_dragging)
+            {
+                _dragging = true;
+                CancelPendingPreview();
+                HidePreviews();
+                CloseTrayFlyout();
+                _dragButton.Opacity = 0.45;
+                Panel.SetZIndex(_dragButton, 10);
+                if (_dragStartButtonOrdinal < 0) _dragStartButtonOrdinal = ButtonOrdinalOf(_dragButton);
+                if (_settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
+                {
+                    try
+                    {
+                        Point origin = _dragButton.TranslatePoint(new Point(0, 0), _iconsCanvas);
+                        _dragStartCanvasX = origin.X;
+                        _dragStartCanvasY = origin.Y;
+                    }
+                    catch { _dragStartCanvasX = 0; _dragStartCanvasY = 0; }
+                }
+                FileLog.Write("taskbar", $"Drag démarré (après 1s) : {_dragButton.Tag}");
             }
         };
         PreviewMouseMove += OnIconDragMouseMove;
@@ -181,6 +214,7 @@ public partial class CustomTaskbarWindow : Window
         _clockTimer.Start();
         _windowsTimer.Start();
         _trayTimer.Start();
+        _foregroundCaptureTimer.Start();
         Closed += (_, _) =>
         {
             _clockTimer.Stop();
@@ -188,13 +222,52 @@ public partial class CustomTaskbarWindow : Window
             _previewTimer.Stop();
             _previewHideTimer.Stop();
             _trayTimer.Stop();
+            _foregroundCaptureTimer.Stop();
             _syntheticRestoreTimer.Stop();
+            _dragDelayTimer.Stop();
             HidePreviews();
             CloseTrayFlyout();
             _trayFlyout?.Dispose();
             _trayFlyout = null;
         };
     }
+
+    /// <summary>Capture périodiquement les fenêtres visibles pour alimenter le cache des aperçus (réutilisé si fenêtre réduite).</summary>
+    private void CaptureForegroundWindow()
+    {
+        try
+        {
+            if (!IsVisible) return;
+            var windows = RunningWindowTracker.Refresh();
+            foreach (var win in windows)
+            {
+                if (win.Handle == IntPtr.Zero) continue;
+                if (IsIconic(win.Handle)) continue; // fenêtre réduite : capture inexploitable, on garde le cache existant
+                var image = ThumbnailPreviewWindow.CaptureWindowBitmap(win.Handle);
+                if (image is not null)
+                    ThumbnailPreviewWindow.UpdateVisibleCache(win.Handle, image, image.PixelWidth, image.PixelHeight);
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Capture fenêtres visibles échouée : {ex.Message}");
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out Win32Rect rect);
 
     /// <summary>Renseigne le moniteur hôte (pixels physiques, échelle, principal) pour la zone tray intégrée et les aperçus.</summary>
     public void SetMonitorContext(PixelRect monitorPx, double scale, bool isPrimary)
@@ -266,11 +339,21 @@ public partial class CustomTaskbarWindow : Window
         // Jamais de reconstruction pendant un drag en cours (voir _dragButton).
         if (_dragButton is not null) return;
         var windows = RunningWindowTracker.Refresh();
+        foreach (var window in windows)
+        {
+            long handle = window.Handle.ToInt64();
+            if (!_runningWindowOrder.ContainsKey(handle))
+                _runningWindowOrder[handle] = _nextRunningWindowOrder++;
+        }
         IntPtr foreground = RunningWindowTracker.GetForegroundWindowHandle();
+        // Le bouton DeskSphere est une commande de fenêtre, pas un raccourci permanent :
+        // quand la fenêtre est envoyée au tray, son icône ne doit plus rester dans la barre.
+        bool mainWindowVisible = Application.Current?.MainWindow?.IsVisible ?? true;
         string pinnedSignature = string.Join("|", _settings.PinnedApps.Select(p => p.Path + ">" + p.EffectiveTargetPath));
         string signature = pinnedSignature + "\0" +
             string.Join("|", windows.Select(w => $"{w.Handle.ToInt64()}:{w.Title}:{w.IconPath}")) +
             $"@{foreground.ToInt64()}" +
+            $"|mainVisible={mainWindowVisible}" +
             $"|{string.Join(",", _settings.IconOrder ?? new List<string>())}" +
             $"|{_settings.ShowWindowsButton}/{_settings.ShowStartButton}/{_settings.ShowTaskViewButton}" +
             $"|{_settings.Alignment}/{_settings.Shape}/{_iconSize:0.#}/{_settings.EffectiveHeightDip:0.#}/{Width:0}/{Height:0}" +
@@ -280,10 +363,9 @@ public partial class CustomTaskbarWindow : Window
 
         var matchedHandles = new HashSet<long>();
         var descriptors = new List<IconDescriptor>();
-
         if (_settings.ShowWindowsButton)
             descriptors.Add(new IconDescriptor("sys:windows", "sys", MakeWindowsButton));
-        if (_settings.ShowStartButton)
+        if (_settings.ShowStartButton && mainWindowVisible)
             descriptors.Add(new IconDescriptor("sys:desksphere", "sys", MakeStartButton));
         if (_settings.ShowTaskViewButton)
             descriptors.Add(new IconDescriptor("sys:taskview", "sys", MakeTaskViewButton));
@@ -299,7 +381,8 @@ public partial class CustomTaskbarWindow : Window
         foreach (var window in windows)
         {
             if (matchedHandles.Contains(window.Handle.ToInt64())) continue;
-            descriptors.Add(new IconDescriptor(RunToken(window), "run", () => MakeRunningButton(window, foreground)));
+            long stableOrder = _runningWindowOrder[window.Handle.ToInt64()];
+            descriptors.Add(new IconDescriptor(RunToken(window), "run", () => MakeRunningButton(window, foreground), stableOrder));
         }
 
         var ordered = OrderDescriptors(descriptors);
@@ -622,6 +705,11 @@ public partial class CustomTaskbarWindow : Window
         return descriptors
             .Select((descriptor, index) => (descriptor, index))
             .OrderBy(t => orderIndex.TryGetValue(t.descriptor.Token, out int idx) ? idx : int.MaxValue)
+            // EnumWindows renvoie l'ordre de z-order, qui change à chaque
+            // activation/minimisation. Les fenêtres non épinglées gardent leur
+            // rang d'apparition, après les boutons système et les épinglés.
+            .ThenBy(t => t.descriptor.Kind == "run" ? 1 : 0)
+            .ThenBy(t => t.descriptor.Kind == "run" ? t.descriptor.StableOrder : t.index)
             .ThenBy(t => t.index)
             .Select(t => t.descriptor)
             .ToList();
@@ -792,7 +880,7 @@ public partial class CustomTaskbarWindow : Window
         button.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (e.ChangedButton != MouseButton.Left) return;
-            _suppressIconClick = false; // aucun état résiduel ne doit manger ce clic
+            _suppressIconClick = false;
             _dragButton = button;
             _dragging = false;
             _dragInsertButtonIndex = -1;
@@ -810,6 +898,9 @@ public partial class CustomTaskbarWindow : Window
             try { _dragStartWindowPoint = e.GetPosition(this); }
             catch { _dragStartWindowPoint = new Point(0, 0); }
             try { button.CaptureMouse(); } catch { /* capture déjà prise par ButtonBase */ }
+            // Démarrer le timer de 1s pour autoriser le drag
+            _dragDelayTimer.Stop();
+            _dragDelayTimer.Start();
         };
     }
 
@@ -818,6 +909,7 @@ public partial class CustomTaskbarWindow : Window
         if (_dragButton is null || _iconsPanel is null) return;
         if (e.LeftButton != MouseButtonState.Pressed)
         {
+            _dragDelayTimer.Stop();
             CancelDragVisuals(restoreFreePosition: true);
             _dragButton = null;
             _dragging = false;
@@ -827,28 +919,17 @@ public partial class CustomTaskbarWindow : Window
         Point windowPoint = e.GetPosition(this);
         if (!_dragging)
         {
+            // En attente du timer 1s : juste annuler si mouvement trop grand (>6px) avant la fin du timer
             double dx = windowPoint.X - _dragStartWindowPoint.X;
             double dy = windowPoint.Y - _dragStartWindowPoint.Y;
-            if (Math.Sqrt((dx * dx) + (dy * dy)) < 6) return;
-            _dragging = true;
-            CancelPendingPreview();
-            HidePreviews();
-            CloseTrayFlyout();
-            _dragButton.Opacity = 0.45;
-            Panel.SetZIndex(_dragButton, 10);
-            if (_dragStartButtonOrdinal < 0) _dragStartButtonOrdinal = ButtonOrdinalOf(_dragButton);
-            if (_settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
+            if (Math.Sqrt((dx * dx) + (dy * dy)) >= 6)
             {
-                // Point de départ absolu dans le Canvas (base du déplacement libre).
-                try
-                {
-                    Point origin = _dragButton.TranslatePoint(new Point(0, 0), _iconsCanvas);
-                    _dragStartCanvasX = origin.X;
-                    _dragStartCanvasY = origin.Y;
-                }
-                catch { _dragStartCanvasX = 0; _dragStartCanvasY = 0; }
+                _dragDelayTimer.Stop();
+                CancelDragVisuals(restoreFreePosition: true);
+                _dragButton = null;
+                _dragging = false;
             }
-            FileLog.Write("taskbar", $"Drag démarré : {_dragButton.Tag}");
+            return;
         }
 
         var panel = _iconsPanel;
@@ -1198,66 +1279,78 @@ public partial class CustomTaskbarWindow : Window
         if (!anchor.IsLoaded || anchor.ActualWidth <= 0) return;
         _currentPreviewAnchor = anchor;
 
-        Point originPhysical;
-        try { originPhysical = anchor.PointToScreen(new Point(0, 0)); }
+        // Position du bouton (centrage horizontal de l'aperçu sur le bouton)
+        Point anchorPhysical;
+        try { anchorPhysical = anchor.PointToScreen(new Point(0, 0)); }
         catch { return; }
 
-        // PointToScreen donne des pixels physiques ; tout le reste (ActualWidth,
-        // Window.Left/Top) est en DIP : convertir une fois ici, sinon l'aperçu est
-        // décalé dès que l'échelle écran != 100 %.
-        double scale = GetScreenScale();
-        double originX = originPhysical.X / scale;
-        double originY = originPhysical.Y / scale;
+        // Position de la barre (ancrage vertical : juste au-dessus/en-dessous du bord)
+        Point barPhysical;
+        try { barPhysical = this.PointToScreen(new Point(0, 0)); }
+        catch { return; }
 
-        double anchorCenterX = originX + (anchor.ActualWidth / 2);
-        double anchorCenterY = originY + (anchor.ActualHeight / 2);
+        double scale = GetScreenScale();
+        double anchorX = anchorPhysical.X / scale;
+        double anchorY = anchorPhysical.Y / scale;
+        double barX = barPhysical.X / scale;
+        double barY = barPhysical.Y / scale;
+
+        double anchorCenterX = anchorX + (anchor.ActualWidth / 2);
         bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
         int count = windows.Count;
 
-        // Taille de chaque carte selon le ratio de sa fenêtre source (Chrome plein
-        // écran 16:9 n'est plus étiré dans une carte fixe, et la carte reste centrée
-        // sur le centre exact du bouton, bornée au moniteur de la barre).
-        var sizes = windows
-            .Select(w => ThumbnailPreviewWindow.ComputeSizeForSource(w.Handle, PreviewWidthDip, PreviewHeightDip))
-            .ToList();
-        double totalWidth = sizes.Sum(s => s.Width) + ((count - 1) * PreviewGapDip);
-        double totalHeight = sizes.Sum(s => s.Height) + ((count - 1) * PreviewGapDip);
+        // Taille de chaque carte selon le ratio de sa fenêtre source
+        // Pour fenêtres minimisées : utiliser les dimensions en cache (GetWindowRect bogué)
+        var sizes = new List<(double Width, double Height)>();
+        foreach (var w in windows)
+        {
+            bool isMinimized = IsIconic(w.Handle);
+            int cachedW = 0, cachedH = 0;
+            if (isMinimized)
+                ThumbnailPreviewWindow.TryGetCachedDimensions(w.Handle, out cachedW, out cachedH);
+            sizes.Add(ThumbnailPreviewWindow.ComputeSizeForSource(w.Handle, PreviewWidthDip, PreviewHeightDip, cachedW, cachedH));
+        }
 
-        double startX;
-        double startY;
+        // Calculer la position de départ du groupe (centré sur le bouton)
+        double totalWidth = sizes.Sum(s => s.Width) + ((count - 1) * PreviewGapDip);
+        double totalHeight = sizes.Max(s => s.Height); // même hauteur pour tous (max)
+        double startX = ClampToMonitor(anchorCenterX - (totalWidth / 2), totalWidth, horizontalAxis: true, scale);
+
+        // Position verticale : juste au bord de la barre (pas du bouton)
+        double previewTop;
         if (horizontal)
         {
-            startX = ClampToMonitor(anchorCenterX - (totalWidth / 2), totalWidth, horizontalAxis: true, scale);
-            startY = 0; // calculé par aperçu : bords inférieurs alignés près de la barre
+            previewTop = _settings.Position == TaskbarPosition.Bottom
+                ? barY - totalHeight - 10  // 10 DIP au-dessus du bord haut de la barre
+                : barY + ActualHeight + 10; // 10 DIP en-dessous du bord bas de la barre
         }
         else
         {
-            startY = ClampToMonitor(anchorCenterY - (totalHeight / 2), totalHeight, horizontalAxis: false, scale);
-            startX = 0; // calculé par aperçu
+            // Barre verticale : à droite/gauche de la barre
+            previewTop = ClampToMonitor(anchorCenterX - (totalHeight / 2), totalHeight, horizontalAxis: false, scale);
         }
 
-        double cursorAlong = horizontal ? startX : startY;
+        double cursorX = startX;
         for (int i = 0; i < count; i++)
         {
             var windowInfo = windows[i];
             var (previewWidth, previewHeight) = sizes[i];
             var preview = new ThumbnailPreviewWindow(windowInfo.Handle, windowInfo.Title, previewWidth, previewHeight);
-            double left, top;
-            if (horizontal)
+
+            double left = cursorX;
+            double top = previewTop;
+
+            // Pour barre verticale, ajuster left/top différemment
+            if (!horizontal)
             {
-                left = cursorAlong;
-                top = _settings.Position == TaskbarPosition.Bottom
-                    ? originY - previewHeight - 10
-                    : originY + anchor.ActualHeight + 10;
-            }
-            else
-            {
-                top = cursorAlong;
                 left = _settings.Position == TaskbarPosition.Left
-                    ? originX + anchor.ActualWidth + 10
-                    : originX - previewWidth - 10;
+                    ? barX + ActualWidth + 10
+                    : barX - previewWidth - 10;
+                top = cursorX; // cursorX sert de cursorY ici
             }
-            cursorAlong += (horizontal ? previewWidth : previewHeight) + PreviewGapDip;
+
+            cursorX += previewWidth + PreviewGapDip;
+
             preview.MouseEnter += (_, _) =>
             {
                 _isPointerOverPreview = true;
@@ -1275,7 +1368,7 @@ public partial class CustomTaskbarWindow : Window
             };
             preview.ShowAt(left, top);
             _previews.Add(preview);
-            FileLog.Write("taskbar", $"Aperçu « {windowInfo.Title} » affiché en DIP ({left:0},{top:0}) échelle={scale:0.00} thumbnail={(preview.ThumbnailHandle != IntPtr.Zero ? "OK" : "absente")}");
+            FileLog.Write("taskbar", $"Aperçu « {windowInfo.Title} » affiché en DIP ({left:0},{top:0}) scale={scale:0.00} size={previewWidth:0}x{previewHeight:0}");
         }
     }
 
@@ -1591,6 +1684,31 @@ public partial class CustomTaskbarWindow : Window
         }
         catch { /* visuel de repli : bouton vide (l'hôte affiche quand même la barre) */ }
 
+        // Menu contextuel au clic droit : ouvrir / réduire / fermer la fenêtre principale
+        var ctxMenu = new ContextMenu();
+        var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
+        openItem.Click += (_, _) =>
+        {
+            if (ConsumeIconClickSuppression()) return;
+            StartRequested?.Invoke();
+        };
+        ctxMenu.Items.Add(openItem);
+        var minimizeItem = new MenuItem { Header = Loc.Get("Taskbar_MinimizeWindow") };
+        minimizeItem.Click += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            RunningWindowTracker.Minimize(hwnd);
+        };
+        ctxMenu.Items.Add(minimizeItem);
+        var closeItem = new MenuItem { Header = Loc.Get("Taskbar_CloseWindow") };
+        closeItem.Click += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            RunningWindowTracker.CloseWindow(hwnd);
+        };
+        ctxMenu.Items.Add(closeItem);
+        button.ContextMenu = ctxMenu;
+
         button.Click += (_, _) =>
         {
             if (ConsumeIconClickSuppression()) return;
@@ -1686,6 +1804,28 @@ public partial class CustomTaskbarWindow : Window
         var registryButtons = NativeTrayService.GetRegistryButtons();
         var uiaNames = new HashSet<string>(uiaButtons.Select(b => b.Name), StringComparer.OrdinalIgnoreCase);
         var buttons = uiaButtons.Concat(registryButtons.Where(b => !uiaNames.Contains(b.Name))).ToList();
+
+        // Chevron synthétique de repli : si l'UIA n'a pas exposé le bouton
+        // « afficher les icônes cachées » (barre native déjà cachée, premier
+        // lancement, pont XAML indisponible) mais que le registre contient des
+        // icônes de débordement vivantes, ajouter un chevron DeskSphere qui
+        // ouvre le flyout des icônes cachées sans réactiver la barre native.
+        bool hasRegistryHidden = registryButtons.Any(b => b.IsPromoted == 0);
+        bool hasUiAChevron = uiaButtons.Any(b => ClassifyTrayButton(b) == TrayKind.Hidden);
+        if (hasRegistryHidden && !hasUiAChevron)
+        {
+            buttons.Add(new TrayButtonInfo(
+                Loc.Get("Taskbar_HiddenIcons"),
+                "SystemTray.RegistryOnly",
+                default,
+                default,
+                IntPtr.Zero,
+                null,
+                0)
+            {
+                IsRegistryOnly = true,
+            });
+        }
 
         string signature = string.Join("|", buttons.Select(b => $"{b.ClassName}:{b.Name}|{b.ExecutablePath ?? string.Empty}|{b.IsPromoted}"));
         if (signature == _traySignature) return;
@@ -1786,7 +1926,36 @@ public partial class CustomTaskbarWindow : Window
             var captured = trayButton;
             var kind = ClassifyTrayButton(captured);
             button.Click += (_, _) => OnTrayButtonLeft(captured, kind, button);
-            button.MouseRightButtonDown += (_, _) => SyntheticTrayClick(captured, rightButton: true);
+            if (!IsDeskSphereTrayIcon(captured))
+                button.MouseRightButtonDown += (_, _) => SyntheticTrayClick(captured, rightButton: true);
+            // Menu contextuel pour les icônes registry-only : ouvre le processus
+            // associé via son chemin exe (sans passer par la barre native / UIA).
+            if (IsDeskSphereTrayIcon(captured))
+            {
+                var ctxMenu = new ContextMenu();
+                var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
+                openItem.Click += (_, _) =>
+                {
+                    CloseTrayFlyout();
+                    FileLog.Write("taskbar", "Action Ouvrir depuis l'icône DeskSphere du tray custom");
+                    StartRequested?.Invoke();
+                };
+                ctxMenu.Items.Add(openItem);
+                button.ContextMenu = ctxMenu;
+            }
+            else if (trayButton.IsRegistryOnly)
+            {
+                var ctxMenu = new ContextMenu();
+                var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
+                openItem.Click += (_, _) =>
+                {
+                    CloseTrayFlyout();
+                    if (!string.IsNullOrWhiteSpace(captured.ExecutablePath))
+                        ActivateTrayApplication(captured.ExecutablePath);
+                };
+                ctxMenu.Items.Add(openItem);
+                button.ContextMenu = ctxMenu;
+            }
             _trayPanel.Children.Add(button);
         }
 
@@ -1886,7 +2055,16 @@ public partial class CustomTaskbarWindow : Window
         string name = StripDiacritics(button.Name ?? "").ToLowerInvariant();
         string cls = button.ClassName ?? "";
 
-        if (name.Contains("cacher") || name.Contains("hidden") ||
+        // Bouton synthétique registre-only (chevron de repli) : toujours classé
+        // Hidden pour que le clic ouvre le flyout des icônes cachées.
+        if (button.IsRegistryOnly &&
+            (name.Contains("cach") || name.Contains("hidden") || name.Contains("afficher") || name.Contains("show")))
+            return TrayKind.Hidden;
+
+        // Chevron « afficher les icônes cachées » (FR: « Afficher les icônes
+        // cachées », EN: « Show hidden icons ») : StripDiacritics transforme
+        // « cachées » en « cachees » -> « cacher » ne matche pas, utiliser « cach ».
+        if (name.Contains("cach") || name.Contains("hidden") ||
             (cls.Contains("NormalButton") && (name.Contains("afficher") || name.Contains("show"))))
             return TrayKind.Hidden;
         if (name.Contains("volume") || name.Contains("haut-parleur") || name.Contains("speaker") ||
@@ -1930,6 +2108,14 @@ public partial class CustomTaskbarWindow : Window
     private void OnTrayButtonLeft(TrayButtonInfo button, TrayKind kind, Button anchor)
     {
         HidePreviews();
+        if (IsDeskSphereTrayIcon(button))
+        {
+            CloseTrayFlyout();
+            FileLog.Write("taskbar", $"Clic direct sur l'icône DeskSphere du tray custom (source={button.ClassName}, nom={button.Name})");
+            StartRequested?.Invoke();
+            return;
+        }
+
         string key = $"{kind}:{button.ClassName}:{button.Name}";
 
         if (_trayFlyout is not null && _trayFlyout.IsOpenFor(key))
@@ -1950,7 +2136,7 @@ public partial class CustomTaskbarWindow : Window
                 ShowNetworkFlyout(key, anchor);
                 break;
             case TrayKind.Hidden:
-                ShowHiddenFlyout(key, button, anchor);
+                OpenHiddenIcons(button);
                 break;
             default:
                 // Icône registre-only : pas d'élément UIA, activer le processus
@@ -1959,7 +2145,7 @@ public partial class CustomTaskbarWindow : Window
                 {
                     if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
                     {
-                        ActivateAppByExecutablePath(button.ExecutablePath);
+                        ActivateTrayApplication(button.ExecutablePath);
                         break;
                     }
                     // Pas de chemin exe : repli UIA / clic synthétique.
@@ -2012,23 +2198,105 @@ public partial class CustomTaskbarWindow : Window
         Flyout.ShowAnchored(key, content, widthDip, iconRect, _settings.Position, GetMonitorDipRect());
     }
 
-    private static TextBlock FlyoutHeader(string text) => new()
+    private static UIElement FlyoutHeader(string symbol, string text) => new Grid
     {
-        Text = text,
-        FontSize = 14,
-        FontWeight = FontWeights.SemiBold,
-        Foreground = Brushes.White,
-        Margin = new Thickness(0, 0, 0, 10),
+        Margin = new Thickness(0, 0, 0, 14),
+        Children =
+        {
+            new Border
+            {
+                Width = 38,
+                Height = 38,
+                CornerRadius = new CornerRadius(12),
+                Background = new SolidColorBrush(Color.FromArgb(34, 127, 219, 255)),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = new TextBlock
+                {
+                    Text = symbol,
+                    FontSize = 19,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            },
+            new StackPanel
+            {
+                Margin = new Thickness(50, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = text,
+                        FontSize = 15,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Brushes.White,
+                    },
+                    new TextBlock
+                    {
+                        Text = "DeskSphere",
+                        FontSize = 10.5,
+                        Foreground = FlyoutMutedBrush,
+                        Margin = new Thickness(0, 2, 0, 0),
+                    },
+                },
+            },
+        },
     };
 
     private static TextBlock FlyoutLine(string text, double fontSize = 12, bool muted = false) => new()
     {
         Text = text,
         FontSize = fontSize,
-        Foreground = muted ? new SolidColorBrush(Color.FromRgb(0xA7, 0xB0, 0xBE)) : Brushes.White,
+        Foreground = muted ? FlyoutMutedBrush : Brushes.White,
         TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(0, 0, 0, 4),
+        Margin = new Thickness(0, 0, 0, 6),
     };
+
+    private static UIElement FlyoutDivider() => new Border
+    {
+        Height = 1,
+        Background = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+        Margin = new Thickness(0, 8, 0, 10),
+    };
+
+    private static UIElement FlyoutStatus(string text, bool active, string? detail = null)
+    {
+        var labels = new StackPanel();
+        labels.Children.Add(new TextBlock
+        {
+            Text = text,
+            Foreground = Brushes.White,
+            FontSize = 12.5,
+            FontWeight = FontWeights.Medium,
+        });
+        if (!string.IsNullOrWhiteSpace(detail))
+            labels.Children.Add(new TextBlock
+            {
+                Text = detail,
+                Foreground = FlyoutMutedBrush,
+                FontSize = 10.5,
+                Margin = new Thickness(0, 2, 0, 0),
+            });
+
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(new Ellipse
+        {
+            Width = 8,
+            Height = 8,
+            Fill = active ? FlyoutAccentBrush : new SolidColorBrush(Color.FromRgb(0xFF, 0x78, 0x78)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 9, 0),
+        });
+        content.Children.Add(labels);
+        return new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.FromArgb(24, active ? (byte)127 : (byte)255, active ? (byte)219 : (byte)120, active ? (byte)164 : (byte)120)),
+            Padding = new Thickness(11, 9, 11, 9),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = content,
+        };
+    }
 
     private static Button FlyoutButton(string text, Action onClick)
     {
@@ -2037,10 +2305,12 @@ public partial class CustomTaskbarWindow : Window
             Content = text,
             Background = FlyoutButtonBrush,
             Foreground = Brushes.White,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(12, 7, 12, 7),
-            Margin = new Thickness(0, 10, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 9, 12, 9),
+            Margin = new Thickness(0, 8, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
             Focusable = false,
         };
         button.Click += (_, _) => onClick();
@@ -2051,6 +2321,45 @@ public partial class CustomTaskbarWindow : Window
     {
         try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
         catch (Exception ex) { FileLog.Write("taskbar", $"Ouverture de {uri} échouée : {ex.Message}"); }
+    }
+
+    private void ActivateTrayApplication(string exePath)
+    {
+        try
+        {
+            string? ownPath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
+            if (!string.IsNullOrWhiteSpace(ownPath) &&
+                string.Equals(RunningWindowTracker.NormalizePath(ownPath),
+                    RunningWindowTracker.NormalizePath(exePath), StringComparison.OrdinalIgnoreCase))
+            {
+                // MainWindow est cachée avec ShowInTaskbar=false : Windows ne renseigne
+                // alors généralement aucun MainWindowHandle exploitable pour l'activation.
+                FileLog.Write("taskbar", "Clic sur l'icône tray DeskSphere : demande de restauration de la fenêtre principale");
+                StartRequested?.Invoke();
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Identification de l'application tray échouée : {ex.Message}");
+        }
+
+        ActivateAppByExecutablePath(exePath);
+    }
+
+    private static bool IsDeskSphereTrayIcon(TrayButtonInfo button)
+    {
+        if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
+        {
+            string? ownPath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(ownPath) &&
+                string.Equals(RunningWindowTracker.NormalizePath(ownPath),
+                    RunningWindowTracker.NormalizePath(button.ExecutablePath), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return button.ClassName.StartsWith("SystemTray.", StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(button.Name.Trim(), "DeskSphere", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void ActivateAppByExecutablePath(string exePath)
@@ -2080,7 +2389,7 @@ public partial class CustomTaskbarWindow : Window
     private void ShowVolumeFlyout(string key, UIElement anchor)
     {
         var panel = new StackPanel();
-        panel.Children.Add(FlyoutHeader("🔊 " + Loc.Get("Taskbar_Volume")));
+        panel.Children.Add(FlyoutHeader("🔊", Loc.Get("Taskbar_Volume")));
 
         var state = AudioEndpointService.GetState();
         FileLog.Write("taskbar", $"Flyout volume : état audio={(state is null ? "indisponible" : $"{state.DeviceName} {state.Scalar:0.00} muet={state.Muted}")}");
@@ -2112,28 +2421,42 @@ public partial class CustomTaskbarWindow : Window
             Minimum = 0,
             Maximum = 100,
             Width = 240,
-            Margin = new Thickness(0, 6, 0, 2),
+            Height = 30,
+            Foreground = FlyoutAccentBrush,
+            Margin = new Thickness(0, 8, 0, 2),
             IsSnapToTickEnabled = false,
+            IsMoveToPointEnabled = true,
+            AutoToolTipPlacement = System.Windows.Controls.Primitives.AutoToolTipPlacement.TopLeft,
+            AutoToolTipPrecision = 0,
         };
         slider.Value = state.Scalar * 100;
         percent.Text = $"{Math.Round(slider.Value)} %";
+        percent.HorizontalAlignment = HorizontalAlignment.Right;
+        percent.MinWidth = 52;
+        percent.TextAlignment = TextAlignment.Right;
 
         var muteButton = new Button
         {
             Content = state.Muted ? "🔇" : "🔊",
             FontSize = 16,
-            Background = TransparentBrush,
+            Width = 34,
+            Height = 34,
+            Background = FlyoutButtonBrush,
             BorderThickness = new Thickness(0),
             Focusable = false,
-            Margin = new Thickness(0, 0, 8, 0),
+            Margin = new Thickness(0, 0, 10, 0),
         };
         muteButton.Click += (_, _) =>
         {
             var current = AudioEndpointService.GetState();
             bool next = !(current?.Muted ?? false);
             if (AudioEndpointService.SetMuted(next))
+            {
                 muteButton.Content = next ? "🔇" : "🔊";
+                muteButton.ToolTip = next ? "Activer le son" : "Couper le son";
+            }
         };
+        muteButton.ToolTip = state.Muted ? "Activer le son" : "Couper le son";
 
         slider.ValueChanged += (_, _) =>
         {
@@ -2142,19 +2465,19 @@ public partial class CustomTaskbarWindow : Window
             AudioEndpointService.SetVolume(value);
         };
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(muteButton);
         row.Children.Add(percent);
         panel.Children.Add(slider);
         panel.Children.Add(row);
 
-        ShowFlyout(key, panel, 284, anchor);
+        ShowFlyout(key, panel, 300, anchor);
     }
 
     private void ShowBatteryFlyout(string key, UIElement anchor)
     {
         var panel = new StackPanel();
-        panel.Children.Add(FlyoutHeader("🔋 " + Loc.Get("Taskbar_Battery")));
+        panel.Children.Add(FlyoutHeader("🔋", Loc.Get("Taskbar_Battery")));
 
         var battery = SystemStatusService.GetBattery();
         if (battery is null || !battery.HasBattery)
@@ -2185,9 +2508,11 @@ public partial class CustomTaskbarWindow : Window
                 };
                 track.Child = new Border
                 {
-                    Width = 220 * battery.Percent / 100.0,
+                    Width = 220 * Math.Clamp(battery.Percent, 0, 100) / 100.0,
                     CornerRadius = new CornerRadius(4),
-                    Background = Freeze(new SolidColorBrush(Color.FromRgb(0x7F, 0xB0, 0x69))),
+                    Background = Freeze(new SolidColorBrush(battery.Percent <= 15
+                        ? Color.FromRgb(0xFF, 0x78, 0x78)
+                        : Color.FromRgb(0x7F, 0xDB, 0xA4))),
                     HorizontalAlignment = HorizontalAlignment.Left,
                 };
                 panel.Children.Add(track);
@@ -2198,7 +2523,7 @@ public partial class CustomTaskbarWindow : Window
                 : battery.Percent >= 100
                     ? Loc.Get("Taskbar_BatteryFull")
                     : Loc.Get("Taskbar_Discharging");
-            panel.Children.Add(FlyoutLine(status));
+            panel.Children.Add(FlyoutStatus(status, battery.IsCharging || battery.Percent > 15));
 
             if (!battery.IsCharging && battery.EstimatedRemaining is TimeSpan remaining)
             {
@@ -2220,12 +2545,15 @@ public partial class CustomTaskbarWindow : Window
     private void ShowNetworkFlyout(string key, UIElement anchor)
     {
         var panel = new StackPanel();
-        panel.Children.Add(FlyoutHeader("📶 " + Loc.Get("Taskbar_Network")));
+        panel.Children.Add(FlyoutHeader("📶", Loc.Get("Taskbar_Network")));
 
         var network = SystemStatusService.GetNetwork();
-        panel.Children.Add(FlyoutLine(network.Connected ? Loc.Get("Taskbar_Connected") : Loc.Get("Taskbar_NotConnected")));
+        panel.Children.Add(FlyoutStatus(
+            network.Connected ? Loc.Get("Taskbar_Connected") : Loc.Get("Taskbar_NotConnected"),
+            network.Connected,
+            network.Ssid));
         if (!string.IsNullOrWhiteSpace(network.Ssid))
-            panel.Children.Add(FlyoutLine(network.Ssid, muted: true));
+            panel.Children.Add(FlyoutDivider());
         foreach (string line in network.Lines)
             panel.Children.Add(FlyoutLine(line, fontSize: 11.5, muted: true));
 
@@ -2237,47 +2565,55 @@ public partial class CustomTaskbarWindow : Window
         ShowFlyout(key, panel, 300, anchor);
     }
 
-    private void ShowHiddenFlyout(string key, TrayButtonInfo button, UIElement anchor)
+    private async void OpenNativeHiddenIcons(TrayButtonInfo button)
     {
-        var panel = new StackPanel();
-        panel.Children.Add(FlyoutHeader("⌃ " + Loc.Get("Taskbar_HiddenIcons")));
+        CloseTrayFlyout();
 
-        // Icônes de débordement (non promues au registre : IsPromoted == 0).
-        // On les liste ici sans invoquer la barre native (ce qui réactiverait
-        // le chevron / TopLevelWindowForOverflowXamlIsland).
-        var overflow = NativeTrayService.GetRegistryButtons()
-            .Where(b => b.IsPromoted == 0)
-            .ToList();
+        int thicknessPx = Math.Max(1, (int)Math.Round(_settings.EffectiveHeightDip * _monitorScale));
+        PixelRect barRect = TaskbarGeometry.ComputeBarRect(_monitorPx, _settings.Position, thicknessPx, _settings.LengthPercent);
 
-        if (overflow.Count > 0)
+        bool invoked = false;
+        try
         {
-            // Afficher les icônes cachées directement dans le flyout DeskSphere.
-            // Chaque entrée active son application associée par chemin exe,
-            // sans toucher à la barre native ni UIA.
-            foreach (var entry in overflow)
+            var invokeTask = System.Threading.Tasks.Task.Run(() => NativeTrayService.InvokeByName(button.Name, _monitorPx));
+            var completed = await System.Threading.Tasks.Task.WhenAny(invokeTask, System.Threading.Tasks.Task.Delay(2000));
+            if (completed == invokeTask) invoked = await invokeTask;
+            else FileLog.Write("taskbar", "Activation UIA du chevron dépassant 2 s; repli sur clic synthétique");
+        }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Ouverture du panneau natif échouée : {ex.Message}"); }
+
+        if (!invoked)
+            SyntheticTrayClick(button, rightButton: false);
+
+        // Laisser Explorer créer/afficher sa bulle, puis la caler au bord de la
+        // barre DeskSphere. Pour une barre en bas, son bord inférieur s'aligne
+        // juste au-dessus de la taskbar; elle ne reste plus au bord écran.
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            await System.Threading.Tasks.Task.Delay(100);
+            try
             {
-                panel.Children.Add(FlyoutButton(entry.Name, () =>
+                if (!NativeTrayService.PositionOverflowWindow(_monitorPx, barRect, _settings.Position)) continue;
+                for (int settle = 0; settle < 4; settle++)
                 {
-                    CloseTrayFlyout();
-                    if (!string.IsNullOrWhiteSpace(entry.ExecutablePath))
-                        ActivateAppByExecutablePath(entry.ExecutablePath);
-                }));
+                    await System.Threading.Tasks.Task.Delay(120);
+                    NativeTrayService.PositionOverflowWindow(_monitorPx, barRect, _settings.Position);
+                }
+                return;
+            }
+            catch (Exception ex)
+            {
+                FileLog.Write("taskbar", $"Placement de la bulle d'icônes cachées échoué : {ex.Message}");
+                return;
             }
         }
-        else
-        {
-            // Aucun enregistrement caché vivant : proposer le bouton pour
-            // ouvrir le chevron natif (comportement d'origine, en repli).
-            panel.Children.Add(FlyoutLine("Aucune icône cachée", muted: true));
-            panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenHiddenIcons"), () =>
-            {
-                CloseTrayFlyout();
-                try { NativeTrayService.InvokeByName(button.Name, _monitorPx); }
-                catch { /* ignoré */ }
-            }));
-        }
+        FileLog.Write("taskbar", "Bulle native des icônes cachées ouverte mais fenêtre non repositionnable");
+    }
 
-        ShowFlyout(key, panel, 300, anchor);
+    private void OpenHiddenIcons(TrayButtonInfo button)
+    {
+        HidePreviews();
+        OpenNativeHiddenIcons(button);
     }
 
     /// <summary>
@@ -2314,7 +2650,7 @@ public partial class CustomTaskbarWindow : Window
             // le processus associé si un chemin exe est disponible.
             if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
             {
-                ActivateAppByExecutablePath(button.ExecutablePath);
+                ActivateTrayApplication(button.ExecutablePath);
                 return;
             }
             FileLog.Write("taskbar", $"Clic tray registre-only non résolu : {button.Name}");

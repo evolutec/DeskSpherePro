@@ -4,8 +4,11 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using DeskSphere.App.Localization;
+using DeskSphere.App.Taskbar;
 using DeskSphere.Core;
+using DeskSphere.Core.Taskbar;
 using Forms = System.Windows.Forms;
 using FormsNative = System.Windows.Forms.NativeWindow;
 
@@ -14,6 +17,8 @@ namespace DeskSphere.App;
 /// <summary>
 /// Icône de zone de notification : l'agent reste vivant en tray quand la fenêtre
 /// principale est fermée (comportement d'un agent de session, pas d'un service).
+/// Utilise un menu contextuel WPF (TrayContextMenuWindow) positionné comme les
+/// flyouts de la barre custom (au-dessus/en-dessous/à côté), jamais le menu natif WinForms.
 /// </summary>
 public sealed class TrayAgent : IDisposable
 {
@@ -26,6 +31,7 @@ public sealed class TrayAgent : IDisposable
     // Référence conservée pour empêcher le garbage collector de libérer le bitmap
     // dont dépend le HICON de l'icône de zone de notification.
     private static System.Drawing.Bitmap? _trayIconBitmap;
+    private TrayContextMenuWindow? _contextMenu;
 
     public TrayAgent(
         Func<IReadOnlyList<DesktopProfile>> profiles,
@@ -38,25 +44,15 @@ public sealed class TrayAgent : IDisposable
         _showWindow = showWindow;
         _exitApp = exitApp;
 
-        var menu = new Forms.ContextMenuStrip
-        {
-            Renderer = new TrayMenuRenderer(),
-            ImageScalingSize = new System.Drawing.Size(0, 0)
-        };
-        menu.Opening += (_, _) => RebuildMenu(menu);
-
         _icon = new Forms.NotifyIcon
         {
             Icon = LoadDeskSphereIcon(),
             Text = "DeskSphere",
-            ContextMenuStrip = menu,
             Visible = true,
         };
-        _icon.DoubleClick += (_, _) => _showWindow();
-        _icon.MouseClick += (_, e) =>
-        {
-            if (e.Button == Forms.MouseButtons.Left && e.Clicks == 2) _showWindow();
-        };
+        // Ne PAS utiliser ContextMenuStrip WinForms : on gère le clic droit nous-mêmes
+        // pour afficher notre menu WPF positionné correctement.
+        _icon.MouseClick += OnTrayMouseClick;
 
         // Si Explorer redémarre (ou après une veille/réveil qui le relance), l'icône de zone
         // de notification disparaît : Windows diffuse alors « TaskbarCreated » et on se réinscrit.
@@ -64,23 +60,49 @@ public sealed class TrayAgent : IDisposable
         _taskbarListener.TaskbarCreated += RebuildTrayIcon;
     }
 
-    private void RebuildMenu(Forms.ContextMenuStrip menu)
+    private void OnTrayMouseClick(object? sender, Forms.MouseEventArgs e)
     {
-        menu.Items.Clear();
-        menu.Items.Add(Loc.Get("Tray_Open"), null, (_, _) => _showWindow());
-
-        var switchMenu = new Forms.ToolStripMenuItem(Loc.Get("Tray_SwitchToProfile"));
-        foreach (var profile in _profiles())
+        if (e.Button == Forms.MouseButtons.Right)
         {
-            var captured = profile;
-            switchMenu.DropDownItems.Add(captured.Name, null, (_, _) => _switchTo(captured));
+            FileLog.Write("tray", "Clic droit sur l'icône reçu");
+            // Clic droit : afficher notre menu WPF contextuel
+            ShowContextMenu();
         }
-        if (switchMenu.DropDownItems.Count == 0)
-            switchMenu.DropDownItems.Add(Loc.Get("Common_NoneProfile"), null, null);
-        menu.Items.Add(switchMenu);
+        else if (e.Button == Forms.MouseButtons.Left)
+        {
+            // Le flyout de la taskbar custom relaie un clic simple.
+            FileLog.Write("tray", $"Clic gauche sur l'icône reçu (clicks={e.Clicks})");
+            _showWindow();
+        }
+    }
 
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(Loc.Get("Tray_Quit"), null, (_, _) => _exitApp());
+    private void ShowContextMenu()
+    {
+        try
+        {
+            if (Application.Current?.MainWindow is not MainWindow mainWindow)
+            {
+                FileLog.Write("tray", "Menu ignoré : fenêtre principale introuvable");
+                return;
+            }
+
+            // Position de la souris en coordonnées écran (pixels)
+            var mousePos = Forms.Cursor.Position;
+            // Une fenêtre WPF cachée peut ne plus avoir de PresentationSource. Le DPI
+            // reste disponible sur le Visual et suffit à convertir les coordonnées écran.
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(mainWindow);
+            var mouseDip = new System.Windows.Point(mousePos.X / dpi.DpiScaleX, mousePos.Y / dpi.DpiScaleY);
+            var barPosition = mainWindow.GetActiveTaskbarPosition();
+            var monitorDip = mainWindow.GetMonitorDipForTray();
+            _contextMenu ??= new TrayContextMenuWindow();
+            _contextMenu.ShowAtMouse(mouseDip, barPosition, monitorDip,
+                _profiles, _switchTo, _showWindow, _exitApp);
+            FileLog.Write("tray", $"Menu tray affiché : fenêtreVisible={mainWindow.IsVisible}, position=({mouseDip.X:0},{mouseDip.Y:0})");
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("tray", $"Erreur affichage menu contextuel : {ex.Message}");
+        }
     }
 
     private void RebuildTrayIcon()
@@ -132,6 +154,7 @@ public sealed class TrayAgent : IDisposable
         _taskbarListener.Dispose();
         _icon.Visible = false;
         _icon.Dispose();
+        _contextMenu?.Dispose();
     }
 
     /// <summary>
@@ -162,70 +185,5 @@ public sealed class TrayAgent : IDisposable
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern uint RegisterWindowMessage(string lpString);
-    }
-
-    /// <summary>
-    /// Renderer de menu contextuel sombre/clair adapté au thème Windows.
-    /// Utilise les couleurs du système pour rester lisible quel que soit le thème.
-    /// </summary>
-    private sealed class TrayMenuRenderer : Forms.ToolStripProfessionalRenderer
-    {
-        private static readonly bool IsLightTheme;
-
-        static TrayMenuRenderer()
-        {
-            try
-            {
-                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                    @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-                IsLightTheme = key?.GetValue("AppsUseLightTheme") is int v && v == 1;
-            }
-            catch
-            {
-                IsLightTheme = false;
-            }
-        }
-
-        protected override void OnRenderToolStripBackground(Forms.ToolStripRenderEventArgs e)
-        {
-            e.Graphics.Clear(IsLightTheme ? Color.FromArgb(243, 244, 246) : Color.FromArgb(16, 18, 26));
-        }
-
-        protected override void OnRenderMenuItemBackground(Forms.ToolStripItemRenderEventArgs e)
-        {
-            if (e.Item.Selected)
-            {
-                e.Graphics.FillRectangle(new SolidBrush(IsLightTheme
-                    ? Color.FromArgb(229, 231, 235)
-                    : Color.FromArgb(30, 31, 38)), e.Item.ContentRectangle);
-            }
-            else
-            {
-                base.OnRenderMenuItemBackground(e);
-            }
-        }
-
-        protected override void OnRenderItemText(Forms.ToolStripItemTextRenderEventArgs e)
-        {
-            e.TextColor = IsLightTheme ? Color.FromArgb(17, 24, 39) : Color.FromArgb(245, 245, 245);
-            base.OnRenderItemText(e);
-        }
-
-        protected override void OnRenderSeparator(Forms.ToolStripSeparatorRenderEventArgs e)
-        {
-            e.Graphics.DrawLine(new Pen(IsLightTheme
-                ? Color.FromArgb(209, 213, 219)
-                : Color.FromArgb(44, 46, 54)),
-                e.Item.ContentRectangle.Left, e.Item.ContentRectangle.Top + e.Item.ContentRectangle.Height / 2,
-                e.Item.ContentRectangle.Right, e.Item.ContentRectangle.Top + e.Item.ContentRectangle.Height / 2);
-        }
-
-        /// <summary>
-        /// Supprime la colonne d'image blanche à gauche des items du menu contextuel.
-        /// </summary>
-        protected override void OnRenderImageMargin(Forms.ToolStripRenderEventArgs e)
-        {
-            // Ne rien dessiner : pas de colonne d'image, pas de barre blanche.
-        }
     }
 }

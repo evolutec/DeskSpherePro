@@ -1,23 +1,39 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using DeskSphere.Core;
 
 namespace DeskSphere.App.Taskbar;
 
 /// <summary>
-/// Aperçu miniature d'une fenêtre au survol, rendu par DWM (DwmRegisterThumbnail) :
-/// le contenu de la fenêtre source est composé en direct dans cette fenêtre sans
-/// bordure, jamais activée, toujours au premier plan. Si DWM refuse l'enregistrement
-/// (fenêtre fermée entre-temps, composition indisponible), la carte titre reste seule.
+/// Aperçu miniature d'une fenêtre au survol, rendu par PrintWindow :
+/// le contenu de la fenêtre source est capturé directement (sans fond d'écran
+/// autour, sans rendu noir quand la fenêtre n'est pas maximisée).
+/// Jamais activée, toujours au premier plan.
 /// </summary>
 public sealed class ThumbnailPreviewWindow : Window, IDisposable
 {
-    private const int HeaderHeightDip = 26;
-    private const int MarginDip = 6;
+    private const int HeaderHeightDip = 20;
+    private const int MarginDip = 4;
+
+    /// <summary>Cache mémoire des captures de fenêtres visibles : clé = handle HWND.</summary>
+    private static readonly Dictionary<IntPtr, (BitmapSource Image, int Width, int Height)> _visibleCache = new();
+
+    /// <summary>Enregistre la capture d'une fenêtre visible pour réutilisation si celle-ci est réduite/occluse plus tard.</summary>
+    public static void UpdateVisibleCache(IntPtr hwnd, BitmapSource image, int width, int height)
+    {
+        try
+        {
+            _visibleCache[hwnd] = (image, width, height);
+        }
+        catch { /* cache optionnel */ }
+    }
 
     private readonly IntPtr _sourceHandle;
     private readonly bool _trayMode;
@@ -25,15 +41,13 @@ public sealed class ThumbnailPreviewWindow : Window, IDisposable
     private readonly int _traySourceTop;
     private readonly int _traySourceRight;
     private readonly int _traySourceBottom;
-    private IntPtr _thumbnail = IntPtr.Zero;
-    private bool _disposed;
 
     public ThumbnailPreviewWindow(IntPtr sourceHandle, string title, double widthDip, double heightDip)
         : this(sourceHandle, title, widthDip, heightDip, trayMode: false, 0, 0, 0, 0, "")
     {
     }
 
-    /// <summary>Variante tray : miniature DWM d'un sous-rectangle de la fenêtre source (bouton natif), sans en-tête.</summary>
+    /// <summary>Variante tray : capture PrintWindow d'un sous-rectangle de la fenêtre source (bouton natif), sans en-tête.</summary>
     public ThumbnailPreviewWindow(IntPtr sourceHandle, string title, double widthDip, double heightDip,
         bool trayMode, int sourceLeftPx, int sourceTopPx, int sourceRightPx, int sourceBottomPx, string fallbackGlyph)
     {
@@ -46,9 +60,6 @@ public sealed class ThumbnailPreviewWindow : Window, IDisposable
         Title = title;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
-        // Fenêtre opaque (non layered) : DWM ne compose pas les miniatures dans une
-        // fenêtre layered/transparente, l'aperçu restait vide. Le fond reprend la
-        // couleur de la carte pour masquer les coins de la fenêtre sans bordure.
         AllowsTransparency = false;
         Background = new SolidColorBrush(Color.FromArgb(255, 24, 28, 38));
         ShowInTaskbar = false;
@@ -60,18 +71,17 @@ public sealed class ThumbnailPreviewWindow : Window, IDisposable
 
         if (trayMode)
         {
-            // Repli si DWM refuse la source : glyphe approximatif du bouton tray.
             var fallback = new TextBlock
             {
                 Text = fallbackGlyph.Length > 0 ? fallbackGlyph : (title.Length > 0 ? title[..1] : "?"),
-                Foreground = System.Windows.Media.Brushes.White,
+                Foreground = Brushes.White,
                 FontSize = 16,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Content = new Border
             {
-                Background = System.Windows.Media.Brushes.Transparent,
+                Background = Brushes.Transparent,
                 Child = fallback,
             };
         }
@@ -80,7 +90,7 @@ public sealed class ThumbnailPreviewWindow : Window, IDisposable
             var header = new TextBlock
             {
                 Text = title,
-                Foreground = System.Windows.Media.Brushes.White,
+                Foreground = Brushes.White,
                 FontSize = 12,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(10, 5, 10, 5),
@@ -91,67 +101,69 @@ public sealed class ThumbnailPreviewWindow : Window, IDisposable
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
-                // Fond transparent : un fond opaque peindrait PAR-DESSUS la miniature
-                // DWM (composée sous le contenu client) et la masquerait. Le fond
-                // opaque de la fenêtre (même couleur) reste visible autour.
-                Background = System.Windows.Media.Brushes.Transparent,
+                Background = Brushes.Transparent,
                 Child = header,
             };
             Content = border;
         }
     }
 
-    /// <summary>Positionne (DIP écran), affiche et enregistre la miniature DWM de la fenêtre source.</summary>
-    public void ShowAt(double leftDip, double topDip)
-    {
-        Left = leftDip;
-        Top = topDip;
-        if (!IsVisible) Show();
-        RegisterThumbnail();
-        UpdateLayout();
-        // Recalcule les propriétés une fois la source WPF attachée : l'échelle
-        // DIP→pixels peut encore valoir 1.0 au moment de l'enregistrement,
-        // ce qui tassait la miniature dans un coin (aperçu « vide » à 150 %).
-        UpdateThumbnailProperties();
-    }
+    /// <summary>Handle de miniature (compatibilité logging — toujours IntPtr.Zero avec PrintWindow).</summary>
+    public IntPtr ThumbnailHandle => IntPtr.Zero;
 
-    public void Dispose()
+    /// <summary>Capture le contenu d'une fenêtre HWND en BitmapSource (PrintWindow PW_RENDERFULLCONTENT).</summary>
+    public static BitmapSource? CaptureWindowBitmap(IntPtr hwnd)
     {
-        if (_disposed) return;
-        _disposed = true;
-        UnregisterThumbnail();
-        try { Close(); } catch { /* fenêtre déjà fermée */ }
+        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out Rect rect)) return null;
+        int width = rect.Right - rect.Left;
+        int height = rect.Bottom - rect.Top;
+        if (width <= 0 || height <= 0) return null;
+        try
+        {
+            using var bitmap = new System.Drawing.Bitmap(width, height);
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+            {
+                IntPtr hdc = graphics.GetHdc();
+                try { PrintWindow(hwnd, hdc, PwRenderFullContent); }
+                finally { graphics.ReleaseHdc(hdc); }
+            }
+            var image = ToBitmapSource(bitmap);
+            return image is not null && !LooksBlank(image) ? image : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
-
-    protected override void OnClosed(EventArgs e)
-    {
-        UnregisterThumbnail();
-        base.OnClosed(e);
-    }
-
-    /// <summary>Handle de miniature DWM (Zero si l'enregistrement a échoué) — diagnostic.</summary>
-    public IntPtr ThumbnailHandle => _thumbnail;
 
     /// <summary>
-    /// Taille de carte (DIP) adaptée au ratio de la fenêtre source : la miniature
-    /// DWM est étirée dans le RectDestination, une carte 280×190 forcée sur une
-    /// fenêtre plein écran 16:9 déformait Chrome (texte écrasé). On fait tenir la
-    /// zone miniature (carte moins marges/en-tête) dans le ratio source.
+    /// Taille de carte (DIP) adaptée au ratio de la fenêtre source.
+    /// Si cachedWidth/Height > 0 (fenêtre minimisée avec cache), utilise ces dimensions
+    /// au lieu du rect actuel (qui est bogué pour une fenêtre minimisée).
     /// </summary>
-    public static (double Width, double Height) ComputeSizeForSource(IntPtr sourceHandle, double maxWidthDip, double maxHeightDip)
+    public static (double Width, double Height) ComputeSizeForSource(IntPtr sourceHandle, double maxWidthDip, double maxHeightDip, int cachedWidth = 0, int cachedHeight = 0)
     {
         const double horizontalMargins = 2 * MarginDip;
         const double verticalExtras = HeaderHeightDip + MarginDip;
         double innerMaxW = Math.Max(40, maxWidthDip - horizontalMargins);
         double innerMaxH = Math.Max(30, maxHeightDip - verticalExtras);
 
-        if (sourceHandle == IntPtr.Zero || !GetClientRect(sourceHandle, out RectI client) ||
+        double aspect;
+        if (cachedWidth > 0 && cachedHeight > 0)
+        {
+            // Utiliser les dimensions en cache (fenêtre minimisée)
+            aspect = (double)cachedWidth / cachedHeight;
+        }
+        else if (sourceHandle == IntPtr.Zero || !GetWindowRect(sourceHandle, out Rect client) ||
             client.Right <= client.Left || client.Bottom <= client.Top)
         {
             return (maxWidthDip, maxHeightDip);
         }
+        else
+        {
+            aspect = (double)(client.Right - client.Left) / (client.Bottom - client.Top);
+        }
 
-        double aspect = (double)(client.Right - client.Left) / (client.Bottom - client.Top);
         double thumbW, thumbH;
         if (aspect > innerMaxW / innerMaxH)
         {
@@ -166,123 +178,171 @@ public sealed class ThumbnailPreviewWindow : Window, IDisposable
         return (thumbW + horizontalMargins, thumbH + verticalExtras);
     }
 
-    private void RegisterThumbnail()
+    /// <summary>Positionne (DIP écran), affiche et capture la fenêtre source via PrintWindow.</summary>
+    public void ShowAt(double leftDip, double topDip)
     {
-        if (_thumbnail != IntPtr.Zero || _sourceHandle == IntPtr.Zero) return;
-        IntPtr destHandle = new WindowInteropHelper(this).Handle;
-        if (destHandle == IntPtr.Zero) return;
-        int hr = DwmRegisterThumbnail(destHandle, _sourceHandle, out _thumbnail);
-        if (hr != 0)
+        Left = leftDip;
+        Top = topDip;
+        if (!IsVisible) Show();
+        UpdateLayout();
+
+        try
         {
-            _thumbnail = IntPtr.Zero;
-            FileLog.Write("taskbar", $"DwmRegisterThumbnail (source={_sourceHandle}) échoué : 0x{hr:X8}");
-            return;
-        }
-        UpdateThumbnailProperties();
-        FileLog.Write("taskbar", $"Miniature DWM source={_sourceHandle} dest={destHandle} OK");
-    }
+            BitmapSource? bitmap = null;
+            int cachedWidth = 0, cachedHeight = 0;
 
-    private void UnregisterThumbnail()
-    {
-        if (_thumbnail == IntPtr.Zero) return;
-        try { DwmUnregisterThumbnail(_thumbnail); } catch { /* miniature déjà détruite par DWM */ }
-        _thumbnail = IntPtr.Zero;
-    }
-
-    private void UpdateThumbnailProperties()
-    {
-        if (_thumbnail == IntPtr.Zero) return;
-        double scale = GetScale();
-        int destWidth = Math.Max(1, (int)Math.Round(Width * scale));
-        int destHeight = Math.Max(1, (int)Math.Round(Height * scale));
-        int margin = (int)Math.Round(MarginDip * scale);
-        int header = (int)Math.Round(HeaderHeightDip * scale);
-        var props = _trayMode
-            ? new DwmThumbnailProperties
+            // Si la fenêtre est minimisée, aller directement au cache (PrintWindow
+            // ne fonctionne pas sur une fenêtre réduite).
+            bool isMinimized = IsIconic(_sourceHandle);
+            if (isMinimized)
             {
-                Flags = DwmTnpRectDestination | DwmTnpRectSource | DwmTnpOpacity | DwmTnpVisible,
-                RectDestination = new RectI(1, 1, Math.Max(1, destWidth - 2), Math.Max(1, destHeight - 2)),
-                RectSource = new RectI(_traySourceLeft, _traySourceTop, Math.Max(1, _traySourceRight - _traySourceLeft), Math.Max(1, _traySourceBottom - _traySourceTop)),
-                Opacity = 255,
-                Visible = true,
-                SourceHtmlContents = false,
+                if (TryGetCachedBitmap(out var cached))
+                {
+                    bitmap = cached.Image;
+                    cachedWidth = cached.Width;
+                    cachedHeight = cached.Height;
+                }
             }
-            : new DwmThumbnailProperties
+            else
             {
-                Flags = DwmTnpRectDestination | DwmTnpRectSource | DwmTnpOpacity | DwmTnpVisible,
-                RectDestination = new RectI(margin, header, Math.Max(1, destWidth - (2 * margin)), Math.Max(1, destHeight - header - margin)),
-                // Rectangle client explicite de la source : un rcSource vide (0,0,0,0)
-                // produit une miniature vide malgré un enregistrement réussi.
-                RectSource = SourceClientRect(),
-                Opacity = 255,
-                Visible = true,
-                SourceHtmlContents = false,
-            };
-        int hr = DwmUpdateThumbnailProperties(_thumbnail, ref props);
-        if (hr != 0)
-            FileLog.Write("taskbar", $"DwmUpdateThumbnailProperties échoué : 0x{hr:X8}");
-    }
+                bitmap = CaptureSourceBitmap();
+                if (bitmap is null && TryGetCachedBitmap(out var cached))
+                {
+                    bitmap = cached.Image;
+                    cachedWidth = cached.Width;
+                    cachedHeight = cached.Height;
+                }
+            }
 
-    private RectI SourceClientRect()
-    {
-        if (_sourceHandle != IntPtr.Zero && GetClientRect(_sourceHandle, out RectI client) &&
-            client.Right > client.Left && client.Bottom > client.Top)
-        {
-            return new RectI(0, 0, client.Right - client.Left, client.Bottom - client.Top);
+            if (bitmap is not null)
+            {
+                // Stretch.Fill = remplit 100% de l'aperçu (scale à 100%), même si ça distord légèrement.
+                // C'est le comportement demandé : l'aperçu occupe toute la place disponible.
+                var image = new Image { Source = bitmap, Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                Content = new Grid { Children = { new Border { Background = Brushes.Transparent, Child = image } } };
+            }
+            else if (isMinimized)
+            {
+                FileLog.Write("taskbar", $"Aperçu fenêtre minimisée sans cache disponible : {_sourceHandle}");
+            }
         }
-        return new RectI(0, 0, 1, 1);
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Capture fenêtre aperçu échouée : {ex.Message}");
+        }
     }
 
-    private double GetScale()
+    private bool TryGetCachedBitmap(out (BitmapSource Image, int Width, int Height) cached)
     {
-        var source = PresentationSource.FromVisual(this);
-        return source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+        cached = default;
+        if (_sourceHandle == IntPtr.Zero) return false;
+        return _visibleCache.TryGetValue(_sourceHandle, out cached);
     }
 
-    private const uint DwmTnpRectDestination = 0x00000001;
-    private const uint DwmTnpRectSource = 0x00000002;
-    private const uint DwmTnpOpacity = 0x00000004;
-    private const uint DwmTnpVisible = 0x00000008;
+    /// <summary>Tente d'obtenir les dimensions en cache pour une fenêtre (pour calculer le ratio sans GetWindowRect bogué).</summary>
+    public static bool TryGetCachedDimensions(IntPtr hwnd, out int width, out int height)
+    {
+        width = 0; height = 0;
+        if (hwnd == IntPtr.Zero) return false;
+        return _visibleCache.TryGetValue(hwnd, out var cached) && (width = cached.Width) > 0 && (height = cached.Height) > 0;
+    }
+
+    private BitmapSource? CaptureSourceBitmap()
+    {
+        if (_sourceHandle == IntPtr.Zero) return null;
+        if (!GetWindowRect(_sourceHandle, out Rect rect)) return null;
+        int width = rect.Right - rect.Left;
+        int height = rect.Bottom - rect.Top;
+        if (width <= 0 || height <= 0) return null;
+
+        try
+        {
+            using var bitmap = new System.Drawing.Bitmap(width, height);
+            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+            {
+                IntPtr hdc = graphics.GetHdc();
+                try
+                {
+                    PrintWindow(_sourceHandle, hdc, PwRenderFullContent);
+                }
+                finally { graphics.ReleaseHdc(hdc); }
+            }
+
+            var image = ToBitmapSource(bitmap);
+            if (image is not null && !LooksBlank(image))
+            {
+                // Mettre en cache pour réutilisation si fenêtre réduite plus tard.
+                UpdateVisibleCache(_sourceHandle, image, width, height);
+                return image;
+            }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"PrintWindow aperçu échoué : {ex.Message}");
+            return null;
+        }
+    }
+
+    public void Dispose()
+    {
+        try { Close(); } catch { /* fenêtre déjà fermée */ }
+    }
+
+    protected override void OnClosed(EventArgs e) { base.OnClosed(e); }
+
+    private static BitmapSource? ToBitmapSource(System.Drawing.Bitmap bitmap)
+    {
+        using var ms = new MemoryStream();
+        bitmap.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        ms.Position = 0;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = ms;
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
+
+    private static bool LooksBlank(BitmapSource image)
+    {
+        try
+        {
+            int width = image.PixelWidth;
+            int height = image.PixelHeight;
+            if (width <= 0 || height <= 0) return true;
+            var pixels = new byte[width * height * 4];
+            image.CopyPixels(pixels, width * 4, 0);
+            int min = 255, max = 0;
+            for (int i = 0; i + 2 < pixels.Length; i += 4)
+            {
+                int lum = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
+                if (lum < min) min = lum;
+                if (lum > max) max = lum;
+            }
+            return max - min < 8;
+        }
+        catch { return false; }
+    }
+
+    private const uint PwRenderFullContent = 0x00000002;
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct RectI
+    private struct Rect
     {
-        public RectI(int x, int y, int width, int height)
-        {
-            Left = x;
-            Top = y;
-            Right = x + width;
-            Bottom = y + height;
-        }
-
         public int Left;
         public int Top;
         public int Right;
         public int Bottom;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DwmThumbnailProperties
-    {
-        public uint Flags;
-        public RectI RectDestination;
-        public RectI RectSource;
-        public byte Opacity;
-        [MarshalAs(UnmanagedType.Bool)]
-        public bool Visible;
-        [MarshalAs(UnmanagedType.Bool)]
-        public bool SourceHtmlContents;
-    }
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
 
     [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hwnd, out RectI rect);
+    private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmRegisterThumbnail(IntPtr destination, IntPtr source, out IntPtr thumbnail);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmUnregisterThumbnail(IntPtr thumbnail);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmUpdateThumbnailProperties(IntPtr thumbnail, ref DwmThumbnailProperties properties);
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
 }

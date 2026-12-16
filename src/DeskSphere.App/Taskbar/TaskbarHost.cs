@@ -74,6 +74,7 @@ public sealed class TaskbarHost : IDisposable
         _showMainWindow = showMainWindow;
         _settingsChanged = settingsChanged;
         _virtualDesktops = virtualDesktops;
+        _nativeHider.AppBarStateChanged += ReassertCustomAppBars;
         _pollTimer.Tick += (_, _) => PollAutoHide();
         _animationTimer.Tick += OnAnimationTick;
         _desktopTimer.Tick += (_, _) => FollowCurrentDesktop();
@@ -205,6 +206,21 @@ public sealed class TaskbarHost : IDisposable
             catch (Exception ex) { FileLog.Write("taskbar", $"Callback de persistance barre échoué : {ex.Message}"); }
         },
     };
+
+    /// <summary>
+    /// Le retrait ou la restauration de l'AppBar Windows peut recalculer la zone
+    /// de travail du moniteur après notre ABM_SETPOS. Réaffirme alors chaque
+    /// réservation DeskSphere, puis replace les fenêtres déjà maximisées.
+    /// </summary>
+    private void ReassertCustomAppBars()
+    {
+        if (_disposed) return;
+        foreach (var entry in _entries.ToList())
+        {
+            if (!entry.TargetShown || !entry.Window.IsVisible) continue;
+            UpdateAppBar(entry, refitMaximized: true);
+        }
+    }
 
     private void RemoveEntry(BarEntry entry)
     {

@@ -154,13 +154,7 @@ public partial class MainWindow : Window
             {
                 if (_orchestrator.SwitchTo(p)) SelectProfileBySlug(p.Slug);
             }),
-            showWindow: () => Dispatcher.Invoke(() =>
-            {
-                Show();
-                WindowState = WindowState.Normal;
-                Activate();
-                Topmost = true; Topmost = false;
-            }),
+            showWindow: ShowFromTray,
             exitApp: () => Dispatcher.Invoke(() =>
             {
                 App.ForceExit = true;
@@ -182,10 +176,14 @@ public partial class MainWindow : Window
         _taskbarProfileSlug = _activeTaskbarSlug;
         _taskbarHost = new TaskbarHost(() =>
         {
-            Show();
-            WindowState = WindowState.Normal;
-            Activate();
-            Topmost = true; Topmost = false;
+            if (!IsVisible)
+            {
+                ShowFromTray();
+                return;
+            }
+
+            var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            RunningWindowTracker.ActivateOrMinimize(hwnd);
         }, () => Dispatcher.BeginInvoke(new Action(PersistActiveTaskbarSettings)), _virtualDesktops);
         InitTaskbarSettingsUi();
         _taskbarHost.Apply(_activeTaskbarSettings);
@@ -316,6 +314,50 @@ public partial class MainWindow : Window
             }), DispatcherPriority.Loaded);
         }
     }
+
+    /// <summary>Restaure la fenêtre cachée et la réactive après sa première frame WPF.</summary>
+    private void ShowFromTray()
+    {
+        try
+        {
+            void Restore()
+            {
+                FileLog.Write("window", $"Restauration demandée depuis le tray : IsVisible={IsVisible}, Visibility={Visibility}, State={WindowState}");
+                if (!IsVisible) Show();
+                WindowState = WindowState.Normal;
+
+                var hwnd = new WindowInteropHelper(this).EnsureHandle();
+                ShowWindow(hwnd, SW_RESTORE);
+                Activate();
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        UpdateLayout();
+                        InvalidateVisual();
+                        Activate();
+                        FileLog.Write("window", $"Fenêtre restaurée depuis le tray : IsVisible={IsVisible}, hwnd={hwnd}");
+                    }
+                    catch (Exception ex)
+                    {
+                        FileLog.Write("window", $"Activation après restauration échouée : {ex}");
+                    }
+                }), DispatcherPriority.ApplicationIdle);
+            }
+
+            if (Dispatcher.CheckAccess()) Restore();
+            else Dispatcher.BeginInvoke((Action)Restore, DispatcherPriority.Send);
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("window", $"Restauration depuis le tray échouée : {ex}");
+        }
+    }
+
+    private const int SW_RESTORE = 9;
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
 
     // ---------- Profils ----------
 
@@ -2925,6 +2967,61 @@ public partial class MainWindow : Window
             CurrentWallpaperInfo.Text = Loc.Get("Wallpaper_PreviewFailed");
         }
     }
+
+    /// <summary>
+    /// Retourne la position actuelle de la barre des tâches custom (Bottom/Top/Left/Right).
+    /// Utilisé par TrayAgent pour positionner le menu contextuel comme les flyouts.
+    /// </summary>
+    public TaskbarPosition GetActiveTaskbarPosition() => _activeTaskbarSettings.Position;
+
+    /// <summary>
+    /// Retourne le rectangle du moniteur (en DIP) où se trouve la zone de notification,
+    /// pour borner le menu contextuel tray (comme les flyouts de la barre).
+    /// </summary>
+    public Rect GetMonitorDipForTray()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if (monitor != IntPtr.Zero)
+                {
+                    var info = new MONITORINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
+                    if (GetMonitorInfo(monitor, ref info))
+                    {
+                        var source = PresentationSource.FromVisual(this);
+                        if (source?.CompositionTarget != null)
+                        {
+                            var transform = source.CompositionTarget.TransformFromDevice;
+                            var topLeft = transform.Transform(new System.Windows.Point(info.rcWork.left, info.rcWork.top));
+                            var bottomRight = transform.Transform(new System.Windows.Point(info.rcWork.right, info.rcWork.bottom));
+                            return new Rect(topLeft, bottomRight);
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+        // Fallback : écran principal
+        return SystemParameters.WorkArea;
+    }
+
+    // Win32 pour GetMonitorDipForTray
+    private const int MONITOR_DEFAULTTONEAREST = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int left, top, right, bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO { public uint cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
 }
 
 public class WallpaperItem : INotifyPropertyChanged

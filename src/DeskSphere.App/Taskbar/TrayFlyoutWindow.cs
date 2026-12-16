@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using DeskSphere.Core;
 using DeskSphere.Core.Taskbar;
@@ -16,6 +17,7 @@ namespace DeskSphere.App.Taskbar;
 /// </summary>
 public sealed class TrayFlyoutWindow : Window, IDisposable
 {
+    private const double BarGapDip = 18;
     private readonly StackPanel _panel = new();
     private readonly DispatcherTimer _hideTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private bool _disposed;
@@ -48,6 +50,13 @@ public sealed class TrayFlyoutWindow : Window, IDisposable
             BorderBrush = new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)),
             Background = new SolidColorBrush(Color.FromArgb(245, 32, 37, 48)),
             Padding = new Thickness(16, 14, 16, 14),
+            Effect = new DropShadowEffect
+            {
+                Color = Colors.Black,
+                Opacity = 0.34,
+                BlurRadius = 24,
+                ShadowDepth = 5,
+            },
             Child = _panel,
         };
         Content = card;
@@ -80,19 +89,19 @@ public sealed class TrayFlyoutWindow : Window, IDisposable
         {
             case TaskbarPosition.Top:
                 left = Clamp(iconDip.Right - w, monitorDip.Left, monitorDip.Right - w);
-                top = Clamp(iconDip.Bottom + 10, monitorDip.Top, Math.Max(monitorDip.Top, monitorDip.Bottom - h));
+                top = Clamp(iconDip.Bottom + BarGapDip, monitorDip.Top, Math.Max(monitorDip.Top, monitorDip.Bottom - h));
                 break;
             case TaskbarPosition.Left:
-                left = Clamp(iconDip.Right + 10, monitorDip.Left, Math.Max(monitorDip.Left, monitorDip.Right - w));
+                left = Clamp(iconDip.Right + BarGapDip, monitorDip.Left, Math.Max(monitorDip.Left, monitorDip.Right - w));
                 top = Clamp(iconDip.Bottom - h, monitorDip.Top, monitorDip.Bottom - h);
                 break;
             case TaskbarPosition.Right:
-                left = Clamp(iconDip.Left - w - 10, monitorDip.Left, Math.Max(monitorDip.Left, monitorDip.Right - w));
+                left = Clamp(iconDip.Left - w - BarGapDip, monitorDip.Left, Math.Max(monitorDip.Left, monitorDip.Right - w));
                 top = Clamp(iconDip.Bottom - h, monitorDip.Top, monitorDip.Bottom - h);
                 break;
-            default: // Bottom : collé juste au-dessus de la barre (10 DIP au-dessus de l'icône)
+            default: // Bottom : au-dessus de l'icône avec un espace respirable
                 left = Clamp(iconDip.Right - w, monitorDip.Left, monitorDip.Right - w);
-                top = Clamp(iconDip.Top - h - 10, monitorDip.Top, Math.Max(monitorDip.Top, monitorDip.Bottom - h));
+                top = Clamp(iconDip.Top - h - BarGapDip, monitorDip.Top, Math.Max(monitorDip.Top, monitorDip.Bottom - h));
                 break;
         }
         Left = left;

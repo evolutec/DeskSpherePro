@@ -4,7 +4,8 @@
         xmlns:loc="clr-namespace:DeskSphere.App.Localization"
         Title="DeskSphere" Width="1140" Height="740" MinWidth="920" MinHeight="580"
         Icon="pack://application:,,,/Resources/logo%20192-192.png"
-        Background="{DynamicResource DsBackground}" Foreground="{DynamicResource DsForeground}">
+        Background="{DynamicResource DsBackground}" Foreground="{DynamicResource DsForeground}"
+        ShowInTaskbar="False">
     <Grid Margin="0">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="280" />
