@@ -276,6 +276,12 @@
                                         <TextBlock Text="{loc:Loc Taskbar_CustomHint}" TextWrapping="Wrap" Margin="0,0,0,12"
                                                    Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
 
+                                        <TextBlock Text="{loc:Loc Taskbar_IconSpacing}" Style="{StaticResource Ds.Text.Label}" />
+                                        <Slider x:Name="TaskbarIconSpacingSlider" Style="{StaticResource Ds.Input.Slider}"
+                                                Minimum="0" Maximum="32" TickFrequency="1" IsSnapToTickEnabled="True"
+                                                ValueChanged="TaskbarIconSpacingSlider_ValueChanged" />
+                                        <TextBlock x:Name="TaskbarIconSpacingValue" Text="8 DIP" Foreground="{DynamicResource DsMuted}" FontSize="11.5" Margin="0,0,0,12" />
+
                                         <TextBlock Text="{loc:Loc Taskbar_Thickness}" Style="{StaticResource Ds.Text.Label}" />
                                         <!-- Ordre = TaskbarThicknessChoices (MainWindow.xaml.cs) : 36, 44, 56, 72, 88, 104 DIP.
                                              Épaisseur = taille des icônes uniquement ; elle ne rend plus

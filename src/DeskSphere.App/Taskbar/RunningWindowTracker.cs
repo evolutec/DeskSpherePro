@@ -30,6 +30,11 @@ public static class RunningWindowTracker
         "MainWindow",          // Fenêtre de réglages DeskSphere
         "WidgetWindow",        // Fenêtre principale DeskSphere (widget)
     };
+    /// <summary>Titres de fenêtre à ne jamais afficher comme bouton de barre des tâches.</summary>
+    private static readonly HashSet<string> ExcludedTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "DWM Notification Window", // Fenêtre système DWM (gestionnaire de compositeur), pas une application utilisateur.
+    };
 
     private static readonly Dictionary<string, ImageSource?> IconCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -79,6 +84,7 @@ public static class RunningWindowTracker
             GetWindowText(hwnd, title, title.Capacity);
             string text = title.ToString().Trim();
             if (text.Length == 0) return true;
+            if (ExcludedTitles.Contains(text)) return true;
 
             string? iconPath = null;
             try

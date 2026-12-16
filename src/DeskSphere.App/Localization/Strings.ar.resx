@@ -233,6 +233,7 @@
   <data name="Taskbar_AlignCenter" xml:space="preserve"><value>وسط</value></data>
   <data name="Taskbar_AlignCustom" xml:space="preserve"><value>مخصص</value></data>
   <data name="Taskbar_CustomHint" xml:space="preserve"><value>مخصص: اسحب كل أيقونة إلى أي مكان في الشريط؛ يتم حفظ الموضع لهذا الملف.</value></data>
+  <data name="Taskbar_IconSpacing" xml:space="preserve"><value>تباعد الأيقونات (شبكة مخصصة)</value></data>
   <data name="Taskbar_Thickness" xml:space="preserve"><value>سمك الشريط (حجم الأيقونات)</value></data>
   <data name="Taskbar_Height" xml:space="preserve"><value>الارتفاع على الشاشة</value></data>
   <data name="Taskbar_HeightNote" xml:space="preserve"><value>الارتفاع الذي يشغله على الشاشة (المنطقة المحجوزة). يضبط السمك أعلاه حجم الأيقونات دون جعل الشريط أطول على الشاشة.</value></data>

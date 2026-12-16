@@ -233,6 +233,7 @@
   <data name="Taskbar_AlignCenter" xml:space="preserve"><value>Centered</value></data>
   <data name="Taskbar_AlignCustom" xml:space="preserve"><value>Custom</value></data>
   <data name="Taskbar_CustomHint" xml:space="preserve"><value>Custom: drag each icon anywhere in the bar; its position is remembered for this profile.</value></data>
+  <data name="Taskbar_IconSpacing" xml:space="preserve"><value>Icon spacing (custom grid)</value></data>
   <data name="Taskbar_Thickness" xml:space="preserve"><value>Bar thickness (icon size)</value></data>
   <data name="Taskbar_Height" xml:space="preserve"><value>Height on screen</value></data>
   <data name="Taskbar_HeightNote" xml:space="preserve"><value>Height taken up on screen (reserved area). Thickness above sets icon size without making the bar taller on screen.</value></data>

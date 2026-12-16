@@ -132,6 +132,8 @@ public sealed class TaskbarSettings
     public double EffectiveHeightDip => HeightDip > 0 ? HeightDip : ThicknessDip;
     /// <summary>Longueur de la barre en pourcentage de l'écran (0-100%). 100 = pleine taille.</summary>
     public int LengthPercent { get; set; } = 100;
+    /// <summary>Espacement entre les icônes en mode placement libre (Custom), en DIP.</summary>
+    public double IconSpacingDip { get; set; } = 8;
 
     /// <summary>Nom du profil associé (optionnel). Si vide, utilise les paramètres globaux.</summary>
     public string? ProfileSlug { get; set; }

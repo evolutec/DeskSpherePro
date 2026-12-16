@@ -58,6 +58,8 @@ public partial class CustomTaskbarWindow : Window
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly DispatcherTimer _previewHideTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly DispatcherTimer _trayTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    /// <summary>Retry rapide de l'actualisation tray (utile juste après un changement de bureau virtuel, avant que le pont XAML du nouveau bureau soit prêt).</summary>
+    private readonly DispatcherTimer _trayRetryTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _syntheticRestoreTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private readonly DispatcherTimer _foregroundCaptureTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _dragDelayTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -101,6 +103,8 @@ public partial class CustomTaskbarWindow : Window
     private double _monitorScale = 1.0;
     private bool _isPrimaryMonitor;
     private bool _hasMonitorContext;
+    /// <summary>Cellules de la grille Custom occupées : index de cellule → jeton de l'icône. Permet d'empêcher plusieurs icônes par case.</summary>
+    private readonly Dictionary<int, string> _gridOccupied = new();
 
     // Glisser-déposer des icônes (maintien du clic gauche + déplacement).
     // Le bouton dragué SUIT le curseur (RenderTransform, aucun impact layout) et
@@ -150,6 +154,11 @@ public partial class CustomTaskbarWindow : Window
         _clockTimer.Tick += (_, _) => UpdateClock();
         _windowsTimer.Tick += (_, _) => RefreshRunningWindows();
         _trayTimer.Tick += (_, _) => RefreshTrayIcons();
+        _trayRetryTimer.Tick += (_, _) =>
+        {
+            _trayRetryTimer.Stop();
+            RefreshTrayIcons();
+        };
         _foregroundCaptureTimer.Tick += (_, _) => CaptureForegroundWindow();
         _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); ShowPendingPreview(); };
         _previewHideTimer.Tick += (_, _) => { _previewHideTimer.Stop(); HidePreviews(); };
@@ -646,15 +655,41 @@ public partial class CustomTaskbarWindow : Window
         double centeredCross = canvasCross > 0
             ? Math.Max(0, (canvasCross - _iconSize) / 2)
             : Math.Max(0, (_settings.EffectiveHeightDip - _iconSize) / 2);
-        double cursor = 0;
+        double cellSize = Math.Max(1, _iconSize + _settings.IconSpacingDip);
+        double canvasAlong = horizontal ? canvas.ActualWidth : canvas.ActualHeight;
+        int maxCells = canvasAlong > 0 ? Math.Max(1, (int)(canvasAlong / cellSize)) : ordered.Count;
+        _gridOccupied.Clear();
+        int cellIndex = 0;
         foreach (var descriptor in ordered)
         {
             var button = descriptor.Factory();
             button.Tag = descriptor.Token;
             button.Margin = new Thickness(0);
             AttachDrag(button, descriptor.Token);
+            // Placement sur grille : chaque icône occupe une case, pas de chevauchement.
             var placement = FindPlacement(descriptor.Token);
-            double along = Math.Max(0, placement?.X ?? cursor);
+            double gridX = placement?.X ?? (cellIndex * cellSize);
+            // Snap à la case la plus proche si pas de placement enregistré.
+            if (placement is null)
+            {
+                int idx = cellIndex % maxCells;
+                while (_gridOccupied.ContainsKey(idx) && cellIndex < maxCells + ordered.Count)
+                {
+                    cellIndex++;
+                    idx = cellIndex % maxCells;
+                }
+                gridX = idx * cellSize;
+                _gridOccupied[idx] = descriptor.Token;
+            }
+            else
+            {
+                // Placement enregistré : snap à la grille pour éviter le hors-cadre.
+                int snappedIdx = (int)Math.Round(gridX / cellSize);
+                snappedIdx = Math.Clamp(snappedIdx, 0, maxCells - 1);
+                gridX = snappedIdx * cellSize;
+                _gridOccupied[snappedIdx] = descriptor.Token;
+            }
+            double along = Math.Max(0, gridX);
             double cross = Math.Max(0, centeredCross + (placement?.Y ?? 0));
             if (horizontal)
             {
@@ -667,7 +702,7 @@ public partial class CustomTaskbarWindow : Window
                 Canvas.SetLeft(button, cross);
             }
             canvas.Children.Add(button);
-            cursor += _iconSize + 4;
+            cellIndex++;
         }
     }
 
@@ -941,17 +976,41 @@ public partial class CustomTaskbarWindow : Window
             : windowPoint.Y - _dragStartWindowPoint.Y;
         if (_settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
         {
-            // Placement libre : le bouton est déplacé en ABSOLU dans le Canvas
-            // (position de départ + delta curseur, bornée au conteneur) — il
-            // reste exactement où on le dépose, sans flux ni réordonnancement.
+            // Placement sur grille : le bouton suit le curseur mais snap à la
+            // case la plus proche. Empêche plusieurs icônes par case.
             double dx = windowPoint.X - _dragStartWindowPoint.X;
             double dy = windowPoint.Y - _dragStartWindowPoint.Y;
             double canvasAlong = horizontal ? _iconsCanvas.ActualWidth : _iconsCanvas.ActualHeight;
             double canvasCross = horizontal ? _iconsCanvas.ActualHeight : _iconsCanvas.ActualWidth;
-            double along = Math.Clamp((horizontal ? _dragStartCanvasX : _dragStartCanvasY) + (horizontal ? dx : dy),
-                0, Math.Max(0, canvasAlong - _iconSize));
-            double cross = Math.Clamp((horizontal ? _dragStartCanvasY : _dragStartCanvasX) + (horizontal ? dy : dx),
-                0, Math.Max(0, canvasCross - _iconSize));
+            double cellSize = Math.Max(1, _iconSize + _settings.IconSpacingDip);
+            int maxCells = canvasAlong > 0 ? Math.Max(1, (int)(canvasAlong / cellSize)) : 1;
+            double rawAlong = (horizontal ? _dragStartCanvasX : _dragStartCanvasY) + (horizontal ? dx : dy);
+            double rawCross = (horizontal ? _dragStartCanvasY : _dragStartCanvasX) + (horizontal ? dy : dx);
+
+            // Libérer la case précédente de l'icône draguée (si elle y était enregistrée).
+            string? draggedToken = _dragButton.Tag as string;
+            if (draggedToken is not null)
+            {
+                int oldCell = (int)Math.Round((horizontal ? Canvas.GetLeft(_dragButton) : Canvas.GetTop(_dragButton)) / cellSize);
+                oldCell = Math.Clamp(oldCell, 0, maxCells - 1);
+                if (_gridOccupied.TryGetValue(oldCell, out var oldTok)
+                    && string.Equals(oldTok, draggedToken, StringComparison.OrdinalIgnoreCase))
+                    _gridOccupied.Remove(oldCell);
+            }
+
+            int targetCell = (int)Math.Round(rawAlong / cellSize);
+            targetCell = Math.Clamp(targetCell, 0, maxCells - 1);
+            bool cellOccupiedByOther = _gridOccupied.TryGetValue(targetCell, out var occToken)
+                && !string.Equals(occToken, draggedToken, StringComparison.OrdinalIgnoreCase);
+            int finalCell = cellOccupiedByOther
+                ? (int)Math.Round((horizontal ? Canvas.GetLeft(_dragButton) : Canvas.GetTop(_dragButton)) / cellSize)
+                : targetCell;
+            finalCell = Math.Clamp(finalCell, 0, maxCells - 1);
+            // Ré-enregistrer la case occupée par l'icône draguée.
+            if (draggedToken is not null) _gridOccupied[finalCell] = draggedToken;
+
+            double along = finalCell * cellSize;
+            double cross = Math.Clamp(rawCross, 0, Math.Max(0, canvasCross - _iconSize));
             if (horizontal)
             {
                 Canvas.SetLeft(_dragButton, along);
@@ -1771,6 +1830,20 @@ public partial class CustomTaskbarWindow : Window
     // ---------- Zone de notification intégrée (vrais boutons dans la barre + flyouts DeskSphere) ----------
 
     /// <summary>Reconstruit les boutons tray intégrés si la signature a changé (appelé par l'hôte et le timer).</summary>
+    public void ResetTrayAndWindowsCacheForNewDesktop()
+    {
+        _traySignature = "\0not-built";
+        _cachedTrayButtons.Clear();
+        _windowsSignature = "\0not-built";
+        _trayPanel?.Children.Clear();
+        RefreshTrayIcons();
+        RefreshRunningWindows(force: true);
+        // Si le pont XAML du nouveau bureau n'était pas encore prêt, le retry
+        // timer retentera dans 1 s (puis le _trayTimer toutes les 4 s prend le relai).
+        if (_traySignature == "\0not-built")
+            _trayRetryTimer.Start();
+    }
+
     public void RefreshTrayIcons()
     {
         if (_trayPanel is null || !_hasMonitorContext) return;
@@ -1829,6 +1902,12 @@ public partial class CustomTaskbarWindow : Window
 
         string signature = string.Join("|", buttons.Select(b => $"{b.ClassName}:{b.Name}|{b.ExecutablePath ?? string.Empty}|{b.IsPromoted}"));
         if (signature == _traySignature) return;
+        // Ne jamais figer l'état vide au premier échou : au changement de bureau
+        // virtuel le Shell_TrayWnd du nouveau bureau n'est pas encore prêt, la
+        // première requête retourne 0 bouton. Garder la signature "not-built"
+        // permet au timer (4 s) de retenter jusqu'à ce que le pont XAML
+        // (DesktopWindowContentBridge) du nouveau bureau soit disponible.
+        if (buttons.Count == 0 && _traySignature == "\0not-built") return;
         _traySignature = signature;
 
         _trayPanel.Children.Clear();

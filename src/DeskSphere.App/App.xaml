@@ -375,7 +375,37 @@
             </Setter>
         </Style>
 
-        <!-- ================= LISTBOX : LISTE DES PROFILS ================= -->
+        <!-- ================= SLIDER ================= -->
+        <Style TargetType="{x:Type Slider}" x:Key="Ds.Input.Slider">
+            <Setter Property="FontFamily" Value="{StaticResource DsFont}" />
+            <Setter Property="Foreground" Value="{DynamicResource DsForeground}" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="4">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Track x:Name="PART_Track" Grid.Row="1">
+                                    <Track.Thumb>
+                                        <Thumb x:Name="Thumb" Background="{DynamicResource DsAccent}" BorderBrush="{DynamicResource DsAccent}" Width="14" Height="14" />
+                                    </Track.Thumb>
+                                </Track>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource DsAccentHover}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="{x:Type ListBox}" x:Key="Ds.List.Profiles">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />

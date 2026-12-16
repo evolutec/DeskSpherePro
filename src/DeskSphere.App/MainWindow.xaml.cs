@@ -1216,6 +1216,12 @@ public partial class MainWindow : Window
             BuildTaskbarColorButtons();
             RefreshTaskbarPinnedList();
             UpdateTaskbarProfileNote();
+
+            // Espacement des icônes (grille personnalisée) — slider.
+            if (TaskbarIconSpacingSlider is not null)
+                TaskbarIconSpacingSlider.Value = _taskbarSettings.IconSpacingDip;
+            if (TaskbarIconSpacingValue is not null)
+                TaskbarIconSpacingValue.Text = $"{_taskbarSettings.IconSpacingDip:0} DIP";
         }
         finally { _initializingTaskbarSettings = false; }
     }
@@ -1516,6 +1522,15 @@ public partial class MainWindow : Window
     {
         if (_initializingTaskbarSettings || TaskbarAlignmentCombo.SelectedIndex < 0) return;
         _taskbarSettings.Alignment = (TaskbarAlignment)TaskbarAlignmentCombo.SelectedIndex;
+        PersistTaskbarSettings();
+    }
+
+    private void TaskbarIconSpacingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializingTaskbarSettings) return;
+        _taskbarSettings.IconSpacingDip = e.NewValue;
+        if (TaskbarIconSpacingValue is not null)
+            TaskbarIconSpacingValue.Text = $"{e.NewValue:0} DIP";
         PersistTaskbarSettings();
     }
 

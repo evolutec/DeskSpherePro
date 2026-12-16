@@ -233,6 +233,7 @@
   <data name="Taskbar_AlignCenter" xml:space="preserve"><value>居中</value></data>
   <data name="Taskbar_AlignCustom" xml:space="preserve"><value>自定义</value></data>
   <data name="Taskbar_CustomHint" xml:space="preserve"><value>自定义：将每个图标拖到任务栏任意位置；位置会为此配置文件保存。</value></data>
+  <data name="Taskbar_IconSpacing" xml:space="preserve"><value>图标间距（自定义网格）</value></data>
   <data name="Taskbar_Thickness" xml:space="preserve"><value>栏目厚度（图标大小）</value></data>
   <data name="Taskbar_Height" xml:space="preserve"><value>屏幕高度</value></data>
   <data name="Taskbar_HeightNote" xml:space="preserve"><value>在屏幕上占用的高度（保留区域）。上面的厚度调整图标大小，不会使任务栏在屏幕上变高。</value></data>
