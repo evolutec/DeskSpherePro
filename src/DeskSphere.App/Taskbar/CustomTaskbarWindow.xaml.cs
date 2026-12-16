@@ -231,6 +231,7 @@ public partial class CustomTaskbarWindow : Window
             _previewTimer.Stop();
             _previewHideTimer.Stop();
             _trayTimer.Stop();
+            _trayRetryTimer.Stop();
             _foregroundCaptureTimer.Stop();
             _syntheticRestoreTimer.Stop();
             _dragDelayTimer.Stop();
@@ -1594,13 +1595,14 @@ public partial class CustomTaskbarWindow : Window
             };
             iconsContainer = _iconsPanel;
         }
-        _trayPanel = new StackPanel
+        _trayPanel ??= new StackPanel
         {
-            Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
             Visibility = Visibility.Collapsed,
         };
+        _trayPanel.Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical;
+        _traySignature = "\0not-built";
 
         if (!freePlacement)
         {
@@ -1829,19 +1831,19 @@ public partial class CustomTaskbarWindow : Window
 
     // ---------- Zone de notification intégrée (vrais boutons dans la barre + flyouts DeskSphere) ----------
 
-    /// <summary>Reconstruit les boutons tray intégrés si la signature a changé (appelé par l'hôte et le timer).</summary>
+    /// <summary>Réinitialise les caches pour le nouveau bureau virtuel.</summary>
+    /// Le panneau reste visible jusqu'à ce que le tray du bureau courant soit prêt.
     public void ResetTrayAndWindowsCacheForNewDesktop()
     {
         _traySignature = "\0not-built";
-        _cachedTrayButtons.Clear();
+        // Quand la barre native est masquée, conserver les éléments UIA déjà lus :
+        // leur réénumération peut bloquer sur le pont XAML cloqué d'Explorer.
+        if (!_nativeHidden) _cachedTrayButtons.Clear();
         _windowsSignature = "\0not-built";
-        _trayPanel?.Children.Clear();
         RefreshTrayIcons();
         RefreshRunningWindows(force: true);
-        // Si le pont XAML du nouveau bureau n'était pas encore prêt, le retry
-        // timer retentera dans 1 s (puis le _trayTimer toutes les 4 s prend le relai).
-        if (_traySignature == "\0not-built")
-            _trayRetryTimer.Start();
+        _trayRetryTimer.Stop();
+        _trayRetryTimer.Start();
     }
 
     public void RefreshTrayIcons()
@@ -1900,14 +1902,17 @@ public partial class CustomTaskbarWindow : Window
             });
         }
 
-        string signature = string.Join("|", buttons.Select(b => $"{b.ClassName}:{b.Name}|{b.ExecutablePath ?? string.Empty}|{b.IsPromoted}"));
+        string signature = string.Join("|", buttons.Select(b => b.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
         if (signature == _traySignature) return;
-        // Ne jamais figer l'état vide au premier échou : au changement de bureau
-        // virtuel le Shell_TrayWnd du nouveau bureau n'est pas encore prêt, la
-        // première requête retourne 0 bouton. Garder la signature "not-built"
-        // permet au timer (4 s) de retenter jusqu'à ce que le pont XAML
-        // (DesktopWindowContentBridge) du nouveau bureau soit disponible.
-        if (buttons.Count == 0 && _traySignature == "\0not-built") return;
+        // Aucun bouton trouvé (ex : Shell_TrayWnd du nouveau bureau pas encore
+        // prêt après un changement de bureau virtuel) : ne pas vider le panneau
+        // ni figer la signature vide — garder l'état actuel et retenter
+        // (timer 1 s / 4 s).
+        if (buttons.Count == 0) return;
+        // Le shell peut exposer momentanément uniquement les entrées registre
+        // pendant qu'il reconstruit son pont XAML sur le bureau entrant.
+        if (_traySignature == "\0not-built" && _trayPanel.Children.Count > 0 && uiaButtons.Count == 0)
+            return;
         _traySignature = signature;
 
         _trayPanel.Children.Clear();
@@ -2651,22 +2656,32 @@ public partial class CustomTaskbarWindow : Window
         int thicknessPx = Math.Max(1, (int)Math.Round(_settings.EffectiveHeightDip * _monitorScale));
         PixelRect barRect = TaskbarGeometry.ComputeBarRect(_monitorPx, _settings.Position, thicknessPx, _settings.LengthPercent);
 
+        // Tentatives multiples d'InvokeByName : le Shell_TrayWnd du bureau
+        // actif peut mettre un peu de temps à être prêt après un changement
+        // de bureau virtuel. On réessaie plutôt que de renoncer tout de suite.
         bool invoked = false;
-        try
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            var invokeTask = System.Threading.Tasks.Task.Run(() => NativeTrayService.InvokeByName(button.Name, _monitorPx));
-            var completed = await System.Threading.Tasks.Task.WhenAny(invokeTask, System.Threading.Tasks.Task.Delay(2000));
-            if (completed == invokeTask) invoked = await invokeTask;
-            else FileLog.Write("taskbar", "Activation UIA du chevron dépassant 2 s; repli sur clic synthétique");
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(500);
+                var invokeTask = System.Threading.Tasks.Task.Run(() => NativeTrayService.InvokeByName(button.Name, _monitorPx));
+                var completed = await System.Threading.Tasks.Task.WhenAny(invokeTask, System.Threading.Tasks.Task.Delay(1500));
+                if (completed == invokeTask) { invoked = await invokeTask; break; }
+            }
+            catch { /* prochaine tentative */ }
         }
-        catch (Exception ex) { FileLog.Write("taskbar", $"Ouverture du panneau natif échouée : {ex.Message}"); }
 
+        // Si après les retries InvokeByName n'a toujours pas réussi,
+        // on saute le SyntheticTrayClick (qui ne fait rien pour les boutons
+        // registre-only sans chemin exe) et on va directement au positionnement
+        // de la fenêtre de débordement (Explorer la créera si besoin).
         if (!invoked)
-            SyntheticTrayClick(button, rightButton: false);
+        {
+            FileLog.Write("taskbar", "InvokeByName du chevron non résolu après 3 essais; positionnement direct de la bulle");
+        }
 
-        // Laisser Explorer créer/afficher sa bulle, puis la caler au bord de la
-        // barre DeskSphere. Pour une barre en bas, son bord inférieur s'aligne
-        // juste au-dessus de la taskbar; elle ne reste plus au bord écran.
+        // Positionner la bulle d'icônes cachées (20 essais à 100 ms ≈ 2 s).
         for (int attempt = 0; attempt < 20; attempt++)
         {
             await System.Threading.Tasks.Task.Delay(100);
@@ -2682,8 +2697,8 @@ public partial class CustomTaskbarWindow : Window
             }
             catch (Exception ex)
             {
-                FileLog.Write("taskbar", $"Placement de la bulle d'icônes cachées échoué : {ex.Message}");
-                return;
+                FileLog.Write("taskbar", $"Placement de la bulle d'icônes cachées essai {attempt + 1} échoué : {ex.Message}");
+                continue;
             }
         }
         FileLog.Write("taskbar", "Bulle native des icônes cachées ouverte mais fenêtre non repositionnable");
