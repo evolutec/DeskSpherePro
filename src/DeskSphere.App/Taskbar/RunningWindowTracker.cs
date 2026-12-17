@@ -28,8 +28,6 @@ public static class RunningWindowTracker
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
         "Windows.UI.Core.CoreWindow", "DVshellWindow", "NotifyIconOverflowWindow",
         "CustomTaskbarWindow", // Notre barre des tâches custom (1 par moniteur)
-        "MainWindow",          // Fenêtre de réglages DeskSphere
-        "WidgetWindow",        // Fenêtre principale DeskSphere (widget)
     };
     /// <summary>Titres de fenêtre à ne jamais afficher comme bouton de barre des tâches.</summary>
     private static readonly HashSet<string> ExcludedTitles = new(StringComparer.OrdinalIgnoreCase)
@@ -38,6 +36,15 @@ public static class RunningWindowTracker
     };
 
     private static readonly Dictionary<string, ImageSource?> IconCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<long> LoggedIncludedOwnHwds = new();
+    /// <summary>Handle de la fenêtre principale à exposer comme bouton running (0 = aucune).</summary>
+    private static IntPtr includedOwnWindowHwnd;
+
+    /// <summary>Levée quand la fenêtre principale enregistrée est restaurée depuis minimisée.</summary>
+    public static event Action? OwnWindowRestored;
+
+    /// <summary>Définit la fenêtre principale (par handle) à inclure dans la barre des tâches.</summary>
+    public static void SetIncludedOwnWindow(IntPtr hwnd) => includedOwnWindowHwnd = hwnd;
 
     public static IReadOnlyList<RunningWindow> Refresh()
     {
@@ -76,16 +83,27 @@ public static class RunningWindowTracker
 
             var className = new StringBuilder(256);
             GetClassName(hwnd, className, className.Capacity);
-            if (ExcludedClasses.Contains(className.ToString())) return true;
+            string classNameStr = className.ToString();
+            if (ExcludedClasses.Contains(classNameStr)) return true;
 
             GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == 0 || (int)pid == ownPid) return true; // Exclure TOUTES nos fenêtres (barre, réglages, widget)
+            if (pid == 0) return true;
+            // Exclure nos fenêtres internes (barre, réglages, flyouts, aperçus) mais garder
+            // la fenêtre principale DeskSphere, identifiée par handle : WPF nomme les
+            // fenêtres par un GUID de classe (HwndWrapper[DeskSphere.App;;...]), inutilisable
+            // pour un filtre par nom. Si aucun handle n'est enregistré, aucune fenêtre
+            // interne n'est exposée.
+            bool isIncludedOwnWindow = includedOwnWindowHwnd != IntPtr.Zero
+                && hwnd == includedOwnWindowHwnd;
+            if ((int)pid == ownPid && !isIncludedOwnWindow) return true;
 
             var title = new StringBuilder(512);
             GetWindowText(hwnd, title, title.Capacity);
             string text = title.ToString().Trim();
             if (text.Length == 0) return true;
             if (ExcludedTitles.Contains(text)) return true;
+            if (isIncludedOwnWindow && LoggedIncludedOwnHwds.Add(hwnd.ToInt64()))
+                FileLog.Write("taskbar", $"Fenêtre DeskSphere principale incluse : hwnd={hwnd} title='{text}' minimized={isMinimized} visible={isVisible}");
 
             string? iconPath = null;
             try
@@ -105,7 +123,8 @@ public static class RunningWindowTracker
     public static void Activate(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
-        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        bool wasMinimized = IsIconic(hwnd);
+        if (wasMinimized) ShowWindow(hwnd, SW_RESTORE);
 
         uint foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
         uint currentThread = GetCurrentThreadId();
@@ -120,6 +139,12 @@ public static class RunningWindowTracker
         {
             if (attached) AttachThreadInput(currentThread, foregroundThread, false);
         }
+
+        // Restauration de la fenêtre principale : WPF peut conserver IsVisible=false
+        // après un ShowWindow(SW_RESTORE) externe ; on prévient l'app pour qu'elle
+        // resynchronise sa visibilité et redessine.
+        if (wasMinimized && hwnd == includedOwnWindowHwnd)
+            OwnWindowRestored?.Invoke();
     }
 
     public static IntPtr GetForegroundWindowHandle() => GetForegroundWindow();
@@ -467,7 +492,7 @@ public static class RunningWindowTracker
         bool closed = false;
         const int SW_HIDE = 0;
         const uint SC_CLOSE = 0xF0F0; // System command for close
-        
+
         // 0. Cible prioritaire : ControlCenterWindow (la classe réelle du panneau QS Win11)
         EnumWindows((hwnd, _) =>
         {

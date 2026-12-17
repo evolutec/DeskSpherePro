@@ -120,7 +120,8 @@ public partial class DesktopPreviewControl : UserControl
         {
             double x;
             double y;
-            if (entry.X.HasValue && entry.Y.HasValue)
+            if (entry.X.HasValue && entry.Y.HasValue &&
+                entry.X.Value > 1 && entry.Y.Value > 1)
             {
                 x = Math.Clamp(entry.X.Value, 8, Math.Max(8, canvasW - cellW));
                 y = Math.Clamp(entry.Y.Value, 8, Math.Max(8, canvasH - cellH));
@@ -143,6 +144,11 @@ public partial class DesktopPreviewControl : UserControl
                 e.Handled = true;
                 IconsClicked?.Invoke(this, EventArgs.Empty);
             };
+
+            // Ne pas dessiner hors de la zone visible du canvas (garde l'aperçu
+            // lisible même avec beaucoup d'icônes).
+            if (x + cellW > canvasW || y + cellH > canvasH) continue;
+
             Canvas.SetLeft(tile, x);
             Canvas.SetTop(tile, y);
             IconsLayer.Children.Add(tile);

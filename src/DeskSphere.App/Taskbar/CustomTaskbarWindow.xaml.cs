@@ -62,7 +62,7 @@ public partial class CustomTaskbarWindow : Window
     private readonly DispatcherTimer _trayRetryTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _syntheticRestoreTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private readonly DispatcherTimer _foregroundCaptureTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly DispatcherTimer _dragDelayTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _dragDelayTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
 
     private readonly List<ThumbnailPreviewWindow> _previews = new();
     private readonly Dictionary<string, string> _resolvedTargets = new(StringComparer.OrdinalIgnoreCase);
@@ -194,7 +194,7 @@ public partial class CustomTaskbarWindow : Window
                     }
                     catch { _dragStartCanvasX = 0; _dragStartCanvasY = 0; }
                 }
-                FileLog.Write("taskbar", $"Drag démarré (après 1s) : {_dragButton.Tag}");
+                FileLog.Write("taskbar", $"Drag démarré (timer) : {_dragButton.Tag}");
             }
         };
         PreviewMouseMove += OnIconDragMouseMove;
@@ -375,8 +375,10 @@ public partial class CustomTaskbarWindow : Window
         var descriptors = new List<IconDescriptor>();
         if (_settings.ShowWindowsButton)
             descriptors.Add(new IconDescriptor("sys:windows", "sys", MakeWindowsButton));
-        if (_settings.ShowStartButton && mainWindowVisible)
-            descriptors.Add(new IconDescriptor("sys:desksphere", "sys", MakeStartButton));
+        // Pas de bouton "DeskSphere" séparé : la fenêtre principale (MainWindow)
+        // est incluse comme fenêtre running (voir RunningWindowTracker), ce qui donne
+        // l'icône de l'appli quand elle est visible/réduite et permet le toggle
+        // (restaurer/minimiser).
         if (_settings.ShowTaskViewButton)
             descriptors.Add(new IconDescriptor("sys:taskview", "sys", MakeTaskViewButton));
 
@@ -888,7 +890,7 @@ public partial class CustomTaskbarWindow : Window
 
     private object MakeIconBlock(string? primaryPath, string? fallbackPath, string displayName, int runningCount)
     {
-        var source = RunningWindowTracker.GetIcon(primaryPath) ?? RunningWindowTracker.GetIcon(fallbackPath);
+        var source = ResolveTaskbarIconSource(primaryPath, fallbackPath);
         double iconDip = Math.Max(14, _iconSize * 0.55);
         UIElement iconElement = source is not null
             ? new Image { Source = source, Width = iconDip, Height = iconDip, Stretch = Stretch.Uniform }
@@ -921,7 +923,48 @@ public partial class CustomTaskbarWindow : Window
         return panel;
     }
 
-    // ---------- Glisser-déposer des icônes (Windows, DeskSphere, TaskView, épinglés, fenêtres) ----------
+    /// <summary>
+        /// Icône d'une fenêtre ou d'un épinglage pour la barre. L'application DeskSphere
+        /// utilise toujours Resources/icon.png (même visuel que la fenêtre et le tray),
+        /// jamais l'icône extraite de l'exe.
+        /// </summary>
+        private static ImageSource? ResolveTaskbarIconSource(string? primaryPath, string? fallbackPath)
+        {
+            string? ownExe = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(ownExe) &&
+                !string.IsNullOrWhiteSpace(primaryPath) &&
+                string.Equals(RunningWindowTracker.NormalizePath(primaryPath),
+                    RunningWindowTracker.NormalizePath(ownExe), StringComparison.OrdinalIgnoreCase))
+            {
+                var resource = LoadAppIconResource();
+                if (resource is not null) return resource;
+            }
+            return RunningWindowTracker.GetIcon(primaryPath) ?? RunningWindowTracker.GetIcon(fallbackPath);
+        }
+
+        private static ImageSource? LoadAppIconResource()
+        {
+            try
+            {
+                var bmp = new BitmapImage(new Uri("pack://application:,,,/Resources/icon.png"));
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                if (!AppIconResourceLogged)
+                {
+                    AppIconResourceLogged = true;
+                    FileLog.Write("taskbar", "Icône taskbar DeskSphere : Resources/icon.png (chargée)");
+                }
+                return bmp;
+            }
+            catch (Exception ex)
+            {
+                FileLog.Write("taskbar", $"Chargement de Resources/icon.png pour la taskbar échoué : {ex.Message}");
+                return null;
+            }
+        }
+
+        private static bool AppIconResourceLogged;
+
+        // ---------- Glisser-déposer des icônes (Windows, DeskSphere, TaskView, épinglés, fenêtres) ----------
 
     private void AttachDrag(Button button, string token)
     {
@@ -967,15 +1010,31 @@ public partial class CustomTaskbarWindow : Window
         Point windowPoint = e.GetPosition(this);
         if (!_dragging)
         {
-            // En attente du timer 1s : juste annuler si mouvement trop grand (>6px) avant la fin du timer
+            // Démarrer le drag dès que la souris bouge au-delà d'un petit seuil
+            // (comportement standard Windows), sans attendre le timer.
             double dx = windowPoint.X - _dragStartWindowPoint.X;
             double dy = windowPoint.Y - _dragStartWindowPoint.Y;
-            if (Math.Sqrt((dx * dx) + (dy * dy)) >= 6)
+            if (Math.Sqrt((dx * dx) + (dy * dy)) >= 4)
             {
                 _dragDelayTimer.Stop();
-                CancelDragVisuals(restoreFreePosition: true);
-                _dragButton = null;
-                _dragging = false;
+                _dragging = true;
+                CancelPendingPreview();
+                HidePreviews();
+                CloseTrayFlyout();
+                _dragButton.Opacity = 0.45;
+                Panel.SetZIndex(_dragButton, 10);
+                if (_dragStartButtonOrdinal < 0) _dragStartButtonOrdinal = ButtonOrdinalOf(_dragButton);
+                if (_settings.Alignment == TaskbarAlignment.Custom && _iconsCanvas is not null)
+                {
+                    try
+                    {
+                        Point origin = _dragButton.TranslatePoint(new Point(0, 0), _iconsCanvas);
+                        _dragStartCanvasX = origin.X;
+                        _dragStartCanvasY = origin.Y;
+                    }
+                    catch { _dragStartCanvasX = 0; _dragStartCanvasY = 0; }
+                }
+                FileLog.Write("taskbar", $"Drag démarré (souris) : {_dragButton.Tag}");
             }
             return;
         }
@@ -1967,6 +2026,12 @@ public partial class CustomTaskbarWindow : Window
 
         foreach (var trayButton in buttons)
         {
+            // Icône DeskSphere : elle est déjà le bouton Démarrer de la barre principale
+            // et/ou réapparaît dans les icônes cachées quand l'app est fermée. On ne la
+            // laisse pas dans la zone de notification visible (elle coupe les icônes
+            // voisines, ex. la batterie).
+            if (IsDeskSphereTrayIcon(trayButton)) continue;
+
             double alongDip;
             if (trayButton.IsRegistryOnly)
             {
@@ -2024,19 +2089,22 @@ public partial class CustomTaskbarWindow : Window
                     pendingCapture.Add((button, trayButton, cacheKey));
             }
 
-            button.Content = icon is not null
-                ? new Image { Source = icon, Width = 24, Height = 24, Stretch = Stretch.Uniform }
-                : new TextBlock
-                {
-                    Text = FallbackGlyph(trayButton),
-                    FontSize = 15,
-                    Foreground = Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-
+            // Icône batterie dédiée : jauge de niveau + indicateur de charge, à fond transparent.
             var captured = trayButton;
             var kind = ClassifyTrayButton(captured);
+            button.Content = kind == TrayKind.Battery
+                ? BuildBatteryIcon(SystemStatusService.GetBattery(), Math.Max(24, crossSize))
+                : icon is not null
+                    ? new Image { Source = icon, Width = 24, Height = 24, Stretch = Stretch.Uniform }
+                    : new TextBlock
+                    {
+                        Text = FallbackGlyph(trayButton),
+                        FontSize = 15,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+
             button.Click += (_, _) => OnTrayButtonLeft(captured, kind, button);
             if (!IsDeskSphereTrayIcon(captured))
                 button.MouseRightButtonDown += (_, _) => SyntheticTrayClick(captured, rightButton: true);
@@ -2206,6 +2274,128 @@ public partial class CustomTaskbarWindow : Window
                 builder.Append(c);
         }
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// Icône batterie dessinée : corps + connecteur, jauge de niveau remplie
+    /// (rouge <20 %, jaune <45 %, vert au-delà), feuille blanche quand branché.
+    /// Fond transparent.
+    /// </summary>
+    private static string F(double v) => v.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Geometry de rectangle arrondi en repère local (0,0 → w,h).</summary>
+    private static Geometry RoundedRectLocal(double w, double h, double r)
+    {
+        r = Math.Max(0, Math.Min(r, Math.Min(w, h) / 2));
+        if (r <= 0.01) return new RectangleGeometry(new Rect(0, 0, w, h));
+        return Geometry.Parse(
+            $"M {F(r)} 0 " +
+            $"L {F(w - r)} 0 " +
+            $"A {F(r)} {F(r)} 0 0 1 {F(w)} {F(r)} " +
+            $"L {F(w)} {F(h - r)} " +
+            $"A {F(r)} {F(r)} 0 0 1 {F(w - r)} {F(h)} " +
+            $"L {F(r)} {F(h)} " +
+            $"A {F(r)} {F(r)} 0 0 1 0 {F(h - r)} " +
+            $"L 0 {F(r)} " +
+            $"A {F(r)} {F(r)} 0 0 1 {F(r)} 0 Z");
+    }
+
+    /// <summary>Crée un Path arrondi positionné dans un Canvas via Canvas.Left/Top.</summary>
+    private static System.Windows.Shapes.Path RoundedPath(Canvas canvas, double x, double y, double w, double h, double r,
+        Brush fill, Brush stroke, double strokeThickness)
+    {
+        var path = new System.Windows.Shapes.Path
+        {
+            Data = RoundedRectLocal(w, h, r),
+            Width = w,
+            Height = h,
+            Fill = fill,
+            Stroke = stroke,
+            StrokeThickness = strokeThickness,
+            Stretch = Stretch.None,
+        };
+        Canvas.SetLeft(path, x);
+        Canvas.SetTop(path, y);
+        canvas.Children.Add(path);
+        return path;
+    }
+
+    /// <summary>
+    /// Icône batterie vectorielle (paths style SVG) : corps arrondi + connecteur,
+    /// jauge de niveau remplie (rouge <20 %, jaune <45 %, vert au-delà),
+    /// flash de charge quand branché. Fond transparent.
+    /// </summary>
+    private static UIElement BuildBatteryIcon(BatterySnapshot? battery, double size)
+    {
+        var root = new Canvas
+        {
+            Width = size,
+            Height = size,
+            IsHitTestVisible = false,
+        };
+
+        bool hasBattery = battery is { HasBattery: true };
+        int percent = battery is { HasBattery: true } ? battery.Percent : 0;
+        bool charging = battery is { HasBattery: true, IsCharging: true };
+
+        double bodyW = size * 0.7;
+        double bodyH = size * 0.52;
+        double bodyLeft = (size - bodyW) / 2;
+        double bodyTop = (size - bodyH) / 2;
+        double r = bodyH * 0.3;
+
+        var strokeWhite = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
+        var bodyColor = hasBattery ? Color.FromRgb(198, 204, 216) : Color.FromRgb(90, 95, 105);
+
+        // Corps (contour + remplissage sombre)
+        RoundedPath(root, bodyLeft, bodyTop, bodyW, bodyH, r,
+            new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)), strokeWhite, 1.4);
+
+        // Connecteur en haut à droite
+        double connectorW = size * 0.07;
+        double connectorH = bodyH * 0.28;
+        double connectorX = bodyLeft + bodyW - r - connectorW + 1;
+        double connectorY = bodyTop + (bodyH - connectorH) / 2;
+        RoundedPath(root, connectorX, connectorY, connectorW, connectorH,
+            Math.Min(connectorW, connectorH) / 2, new SolidColorBrush(bodyColor),
+            new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)), 0);
+
+        // Jauge de niveau remplie à l'intérieur
+        if (hasBattery && percent > 0)
+        {
+            double pad = 3;
+            double fillX = bodyLeft + pad;
+            double fillY = bodyTop + pad;
+            double fillW = bodyW - pad * 2;
+            double fillH = bodyH - pad * 2;
+            double fillRatio = Math.Clamp(percent / 100.0, 0.02, 1);
+            Color color = percent <= 20 ? Color.FromRgb(240, 82, 84)
+                : percent <= 45 ? Color.FromRgb(240, 190, 70)
+                : Color.FromRgb(86, 205, 132);
+            double fillActualW = Math.Max(2, fillW * fillRatio);
+            RoundedPath(root, fillX, fillY, fillActualW, fillH, Math.Min(r, fillH / 2),
+                new SolidColorBrush(color),
+                new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)), 0);
+        }
+
+        if (charging)
+        {
+            // Flash de charge (petit triangle) en haut à droite, bien à l'intérieur
+            double fs = Math.Max(5, size * 0.12);
+            var flash = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse($"M 0 0 L {F(fs)} 0 L {F(fs / 2)} {F(fs)} Z"),
+                Width = fs,
+                Height = fs,
+                Fill = new SolidColorBrush(Color.FromArgb(240, 255, 255, 255)),
+                Stretch = Stretch.None,
+            };
+            Canvas.SetLeft(flash, size - fs - 4);
+            Canvas.SetTop(flash, 3);
+            root.Children.Add(flash);
+        }
+
+        return root;
     }
 
     private static string FallbackGlyph(TrayButtonInfo button)

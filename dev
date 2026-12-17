@@ -140,8 +140,8 @@
     },
     {
       "Token": "pin:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
-      "X": 225,
-      "Y": 3
+      "X": 650,
+      "Y": 0
     },
     {
       "Token": "pin:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
@@ -154,7 +154,7 @@
   "Position": "Bottom",
   "Shape": "Dock3",
   "OpacityPercent": 70,
-  "ColorHex": "#166534",
+  "ColorHex": "#101828",
   "ThicknessDip": 56,
   "HeightDip": 56,
   "LengthPercent": 100,

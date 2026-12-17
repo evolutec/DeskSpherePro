@@ -64,6 +64,7 @@ public partial class MainWindow : Window
     private AddToProfilePipeServer? _addToProfileServer;
     private readonly DispatcherTimer _vdSyncTimer;
     private readonly DispatcherTimer _layoutCaptureTimer;
+    private WindowState _lastWindowState = WindowState.Normal;
     // État capture continue (voir ContinuousLayoutCapture_Tick)
     private string? _contCaptureActiveId;
     private string? _contCaptureLastKey;
@@ -181,6 +182,10 @@ public partial class MainWindow : Window
         _runner = di?.GetService<AutomationRunner>() ?? new AutomationRunner(_store);
         LoadAvailableWallpapers();
         var appHandle = new WindowInteropHelper(this).EnsureHandle();
+        // Exposer la fenêtre principale comme bouton running dans la barre custom.
+        // (WPF utilise une classe générée GUID : on identifie la fenêtre par handle.)
+        RunningWindowTracker.SetIncludedOwnWindow(appHandle);
+        RunningWindowTracker.OwnWindowRestored += EnsureWindowRestored;
         _orchestrator = new SwitchOrchestrator(_store, _virtualDesktops, _runner, appHandle);
         _runner.Orchestrator = _orchestrator;
 
@@ -282,6 +287,15 @@ public partial class MainWindow : Window
         RefreshState();
         Loaded += (_, _) => RefreshState();
 
+        // Restauration : WPF peut garder IsVisible=false après un minimiser/restaurer
+        // (ShowWindow externe ou bouton running). On resynchronise avant de dessiner.
+        StateChanged += OnWindowStateChanged;
+        Activated += (_, _) =>
+        {
+            if (_lastWindowState == WindowState.Minimized && !IsVisible)
+                EnsureWindowRestored();
+        };
+
         // Initialisation des paramètres affichés (choix sauvegardé, défaut sombre / indigo)
         string savedTheme = _store.GetMeta("ui.theme") ?? App.Options?.Ui.Theme ?? "Dark";
         string savedAccent = _store.GetMeta("ui.accent") ?? App.Options?.Ui.Accent ?? "#6366F1";
@@ -311,6 +325,7 @@ public partial class MainWindow : Window
         {
             _addToProfileServer?.Dispose();
             _addToProfileServer = null;
+            RunningWindowTracker.OwnWindowRestored -= EnsureWindowRestored;
         };
 
         // Lancement à froid depuis un raccourci « Envoyer vers » : traiter la demande puis
@@ -365,6 +380,48 @@ public partial class MainWindow : Window
         {
             FileLog.Write("window", $"Restauration depuis le tray échouée : {ex}");
         }
+    }
+
+    /// <summary>
+    /// Après une restauration (surtout via ShowWindow externe du bouton running),
+    /// WPF peut garder IsVisible=false alors que le HWND est visible : on resynchronise
+    /// la visibilité et on force un redessin pour éviter un fenêtre noire/utilisable nullement.
+    /// </summary>
+    private void EnsureWindowRestored()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(EnsureWindowRestored));
+            return;
+        }
+        if (!IsLoaded) return;
+
+        try
+        {
+            if (!IsVisible)
+            {
+                Visibility = Visibility.Visible;
+                Show();
+            }
+            if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+
+            Activate();
+            UpdateLayout();
+            InvalidateVisual();
+            FileLog.Write("window", $"Fenêtre resynchronisée après restauration : IsVisible={IsVisible}, State={WindowState}");
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("window", $"Resynchronisation après restauration échouée : {ex}");
+        }
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        bool wasMinimized = _lastWindowState == WindowState.Minimized;
+        _lastWindowState = WindowState;
+        if (wasMinimized && WindowState == WindowState.Normal && !IsVisible)
+            EnsureWindowRestored();
     }
 
     private const int SW_RESTORE = 9;
@@ -1145,6 +1202,28 @@ public partial class MainWindow : Window
     /// CHANGEMENT de bureau (sauf force explicite : bouton/raccourci « resynchroniser »).
     /// Retourne true si un switch a été appliqué.
     /// </summary>
+    /// <summary>Bouton « Appliquer » sous l'aperçu : applique le profil sélectionné
+    /// (wallpaper + icônes + taskbar) et persiste les réglages de taskbar.</summary>
+    private void ApplyPreviewSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not { } profile) return;
+
+        if (!_orchestrator.SwitchTo(profile, captureLayout: false))
+        {
+            SetStatus("Échec de l'application du profil");
+            FileLog.Write("taskbar", $"ApplyPreviewSettings échec : {profile.Name}");
+            return;
+        }
+
+        SyncTaskbarProfile(profile.Slug);
+        PersistActiveTaskbarSettings();
+        SelectProfileBySlug(profile.Slug);
+        RefreshDesktopPreview();
+
+        SetStatus(Loc.Format("Status_ProfileSyncedFormat", profile.Name, "manuel"));
+        FileLog.Write("taskbar", $"Réglages appliqués et sauvegardés : {profile.Name}");
+    }
+
     private bool CheckVirtualDesktopSync(bool force)
     {
         try
