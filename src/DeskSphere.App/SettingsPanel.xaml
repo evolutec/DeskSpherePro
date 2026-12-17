@@ -1,0 +1,183 @@
+<UserControl x:Class="DeskSphere.App.SettingsPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:DeskSphere.App.Localization"
+             Background="{DynamicResource DsBackground}"
+             Foreground="{DynamicResource DsForeground}"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch">
+    <Border Padding="28,28,28,28" Background="Transparent">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- En-tête du panneau Paramètres -->
+            <DockPanel Grid.Row="0" Margin="0,0,0,18">
+                <Button x:Name="CloseButton"
+                        DockPanel.Dock="Right"
+                        Content="✕"
+                        FontSize="15"
+                        FontWeight="SemiBold"
+                        Width="34"
+                        Height="34"
+                        Padding="0"
+                        Style="{StaticResource Ds.Button.Ghost}"
+                        ToolTip="{loc:Loc Common_Close}"
+                        AutomationProperties.Name="{loc:Loc Common_Close}"
+                        Click="CloseButton_Click" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{loc:Loc Panel_Settings}"
+                               Style="{StaticResource Ds.Text.Heading}"
+                               FontSize="20"
+                               Margin="0,0,0,4" />
+                    <TextBlock Text="{loc:Loc Settings_Intro}"
+                               Style="{StaticResource Ds.Text.Subheading}"
+                               FontSize="13.5"
+                               TextWrapping="Wrap"
+                               Margin="0" />
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Contenu scrollable sur toute la largeur disponible -->
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="0,0,12,0">
+                <StackPanel Margin="0">
+
+                    <!-- Carte : Thème -->
+                    <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Theme_Heading}"
+                                       Style="{StaticResource Ds.Text.Heading}"
+                                       FontSize="16"
+                                       Margin="0,0,0,4" />
+                            <TextBlock Text="{loc:Loc Theme_Description}"
+                                       Style="{StaticResource Ds.Text.Subheading}"
+                                       Margin="0,0,0,14"
+                                       TextWrapping="Wrap" />
+                            <WrapPanel x:Name="ThemePanel">
+                                <Button x:Name="DarkThemeBtn"
+                                        Tag="Dark"
+                                        Content="{loc:Loc Theme_Dark}"
+                                        Style="{StaticResource Ds.ThemeButton}"
+                                        Click="ThemeButton_Click" />
+                                <Button x:Name="LightThemeBtn"
+                                        Tag="Light"
+                                        Content="{loc:Loc Theme_Light}"
+                                        Style="{StaticResource Ds.ThemeButton}"
+                                        Click="ThemeButton_Click" />
+                                <Button x:Name="SystemThemeBtn"
+                                        Tag="System"
+                                        Content="{loc:Loc Theme_System}"
+                                        Style="{StaticResource Ds.ThemeButton}"
+                                        Click="ThemeButton_Click" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Carte : Couleur d'accent -->
+                    <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Accent_Heading}"
+                                       Style="{StaticResource Ds.Text.Heading}"
+                                       FontSize="16"
+                                       Margin="0,0,0,4" />
+                            <TextBlock Text="{loc:Loc Accent_Description}"
+                                       Style="{StaticResource Ds.Text.Subheading}"
+                                       Margin="0,0,0,14"
+                                       TextWrapping="Wrap" />
+                            <WrapPanel x:Name="AccentPanel">
+                                <Button Tag="#6366F1" Background="#6366F1" Style="{StaticResource Ds.AccentButton}" ToolTip="{loc:Loc Accent_Indigo}" Click="AccentButton_Click" />
+                                <Button Tag="#3B82F6" Background="#3B82F6" Style="{StaticResource Ds.AccentButton}" ToolTip="{loc:Loc Accent_Blue}" Click="AccentButton_Click" />
+                                <Button Tag="#10B981" Background="#10B981" Style="{StaticResource Ds.AccentButton}" ToolTip="{loc:Loc Accent_Emerald}" Click="AccentButton_Click" />
+                                <Button Tag="#EC4899" Background="#EC4899" Style="{StaticResource Ds.AccentButton}" ToolTip="{loc:Loc Accent_Pink}" Click="AccentButton_Click" />
+                                <Button Tag="#F59E0B" Background="#F59E0B" Style="{StaticResource Ds.AccentButton}" ToolTip="{loc:Loc Accent_Orange}" Click="AccentButton_Click" />
+                                <Button Tag="#A855F7" Background="#A855F7" Style="{StaticResource Ds.AccentButton}" ToolTip="{loc:Loc Accent_Violet}" Click="AccentButton_Click" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Carte : Bundle de couleurs -->
+                    <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Bundles_Heading}"
+                                       Style="{StaticResource Ds.Text.Heading}"
+                                       FontSize="16"
+                                       Margin="0,0,0,4" />
+                            <TextBlock Text="{loc:Loc Bundles_Description}"
+                                       Style="{StaticResource Ds.Text.Subheading}"
+                                       Margin="0,0,0,14"
+                                       TextWrapping="Wrap" />
+                            <WrapPanel x:Name="BundlePanel">
+                                <Button Tag="Classique" Content="Classique" Style="{StaticResource Ds.BundleButton}" Click="BundleButton_Click" />
+                                <Button Tag="Sunrise" Content="Sunrise" Style="{StaticResource Ds.BundleButton}" Click="BundleButton_Click" />
+                                <Button Tag="Forest" Content="Forest" Style="{StaticResource Ds.BundleButton}" Click="BundleButton_Click" />
+                                <Button Tag="Ocean" Content="Ocean" Style="{StaticResource Ds.BundleButton}" Click="BundleButton_Click" />
+                                <Button Tag="Midnight" Content="Midnight" Style="{StaticResource Ds.BundleButton}" Click="BundleButton_Click" />
+                                <Button Tag="Aurora" Content="Aurora" Style="{StaticResource Ds.BundleButton}" Click="BundleButton_Click" />
+                            </WrapPanel>
+                            <TextBlock Text="{loc:Loc Bundles_Note}"
+                                       Style="{StaticResource Ds.Text.Body}"
+                                       Foreground="{DynamicResource DsMuted}"
+                                       FontSize="11.5"
+                                       Margin="0,6,0,0"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Carte : Langue -->
+                    <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Language_Heading}"
+                                       Style="{StaticResource Ds.Text.Heading}"
+                                       FontSize="16"
+                                       Margin="0,0,0,4" />
+                            <TextBlock Text="{loc:Loc Language_Description}"
+                                       Style="{StaticResource Ds.Text.Subheading}"
+                                       Margin="0,0,0,14"
+                                       TextWrapping="Wrap" />
+                            <WrapPanel x:Name="LanguagePanel" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Carte : Intégrations Windows -->
+                    <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Integration_Heading}"
+                                       Style="{StaticResource Ds.Text.Heading}"
+                                       FontSize="16"
+                                       Margin="0,0,0,4" />
+                            <TextBlock Text="{loc:Loc Integration_Description}"
+                                       Style="{StaticResource Ds.Text.Subheading}"
+                                       Margin="0,0,0,14"
+                                       TextWrapping="Wrap" />
+                            <CheckBox x:Name="TitleBarMoverCheck"
+                                      Content="{loc:Loc Integration_TitleBarLabel}"
+                                      Style="{StaticResource Ds.Input.Check}"
+                                      Margin="0,0,0,8"
+                                      Checked="TitleBarMoverCheck_Changed"
+                                      Unchecked="TitleBarMoverCheck_Changed" />
+                            <TextBlock Text="{loc:Loc Integration_TitleBarNote}"
+                                       Style="{StaticResource Ds.Text.Body}"
+                                       Foreground="{DynamicResource DsMuted}"
+                                       FontSize="11.5"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Actions -->
+                    <WrapPanel Margin="0,4,0,0">
+                        <Button Content="{loc:Loc Common_Close}"
+                                Style="{StaticResource Ds.Button.Secondary}"
+                                Padding="18,8"
+                                Click="CloseButton_Click" />
+                    </WrapPanel>
+
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</UserControl>

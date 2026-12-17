@@ -30,6 +30,64 @@ public static class FileLog
         }
     }
 
+    /// <summary>
+    /// Lit les <paramref name="maxLines"/> dernières lignes du journal du jour,
+    /// triées de la plus récente à la plus ancienne.
+    /// </summary>
+    public static string[] ReadRecentLines(int maxLines = 200)
+    {
+        try
+        {
+            var file = Path.Combine(DeskPaths.LogsDir, $"desksphere-{DateTime.Now:yyyyMMdd}.log");
+            if (!File.Exists(file))
+                return Array.Empty<string>();
+
+            string[] lines;
+            lock (Gate)
+            {
+                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs);
+                var list = new List<string>();
+                while (sr.ReadLine() is { } line)
+                    list.Add(line);
+                lines = list.ToArray();
+            }
+
+            if (lines.Length == 0)
+                return Array.Empty<string>();
+
+            int skip = Math.Max(0, lines.Length - maxLines);
+            var recent = new string[lines.Length - skip];
+            for (int i = 0; i < recent.Length; i++)
+                recent[i] = lines[lines.Length - 1 - i];
+            return recent;
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>
+    /// Vide le fichier journal du jour.
+    /// </summary>
+    public static void ClearToday()
+    {
+        try
+        {
+            var file = Path.Combine(DeskPaths.LogsDir, $"desksphere-{DateTime.Now:yyyyMMdd}.log");
+            lock (Gate)
+            {
+                if (File.Exists(file))
+                    File.WriteAllText(file, string.Empty);
+            }
+        }
+        catch
+        {
+            // Ignore si verrouillé.
+        }
+    }
+
     private static void PruneOldLogs()
     {
         // Appelé à chaque écriture : coûteux seulement en listing d'un petit dossier.

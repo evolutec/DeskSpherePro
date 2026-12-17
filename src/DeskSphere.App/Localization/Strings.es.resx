@@ -139,6 +139,22 @@
   <data name="Integration_TitleBarLabel" xml:space="preserve"><value>Botón en la barra de título de todas las ventanas</value></data>
   <data name="Integration_TitleBarNote" xml:space="preserve"><value>Un botón aparece a la izquierda de Minimizar / Maximizar / Cerrar de la ventana activa: permite enviarla a otro escritorio virtual.</value></data>
 
+  <data name="Panel_Settings" xml:space="preserve"><value>Configuración</value></data>
+  <data name="Panel_State" xml:space="preserve"><value>Estado</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>Cerrar</value></data>
+  <data name="Panel_NoProfile" xml:space="preserve"><value>Ningún perfil seleccionado</value></data>
+  <data name="Panel_StateProfile" xml:space="preserve"><value>Estado del perfil</value></data>
+  <data name="Panel_Active" xml:space="preserve"><value>Activo</value></data>
+  <data name="Panel_DesktopFolder" xml:space="preserve"><value>Carpeta de Escritorio</value></data>
+  <data name="Common_NotSet" xml:space="preserve"><value>No configurado</value></data>
+  <data name="Panel_Wallpaper" xml:space="preserve"><value>Fondo de pantalla</value></data>
+  <data name="Panel_VirtualDesktop" xml:space="preserve"><value>Escritorio virtual vinculado</value></data>
+  <data name="Panel_ProfileSettings" xml:space="preserve"><value>Configuración del perfil</value></data>
+  <data name="Panel_Theme" xml:space="preserve"><value>Tema</value></data>
+  <data name="Panel_Accent" xml:space="preserve"><value>Color</value></data>
+  <data name="Panel_Bundle" xml:space="preserve"><value>Paquete</value></data>
+  <data name="Panel_StateIntro" xml:space="preserve"><value>Información técnica y registro de operaciones.</value></data>
+
   <data name="TitleBar_Tooltip" xml:space="preserve"><value>Enviar esta ventana a otro escritorio virtual</value></data>
   <data name="TitleBar_WindowTitle" xml:space="preserve"><value>DeskSphere — Enviar a otro escritorio</value></data>
   <data name="TitleBar_AutomationName" xml:space="preserve"><value>Enviar a otro escritorio</value></data>

@@ -139,6 +139,22 @@
   <data name="Integration_TitleBarLabel" xml:space="preserve"><value>Bouton dans la barre de titre de toutes les fenêtres</value></data>
   <data name="Integration_TitleBarNote" xml:space="preserve"><value>Un bouton apparaît à gauche de Minimiser / Agrandir / Fermer de la fenêtre active : il permet de l'envoyer vers un autre bureau virtuel.</value></data>
 
+  <data name="Panel_Settings" xml:space="preserve"><value>Paramètres</value></data>
+  <data name="Panel_State" xml:space="preserve"><value>État</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>Fermer</value></data>
+  <data name="Panel_NoProfile" xml:space="preserve"><value>Aucun profil sélectionné</value></data>
+  <data name="Panel_StateProfile" xml:space="preserve"><value>État du profil</value></data>
+  <data name="Panel_Active" xml:space="preserve"><value>Actif</value></data>
+  <data name="Panel_DesktopFolder" xml:space="preserve"><value>Dossier Bureau</value></data>
+  <data name="Common_NotSet" xml:space="preserve"><value>Non défini</value></data>
+  <data name="Panel_Wallpaper" xml:space="preserve"><value>Fond d'écran</value></data>
+  <data name="Panel_VirtualDesktop" xml:space="preserve"><value>Bureau virtuel lié</value></data>
+  <data name="Panel_ProfileSettings" xml:space="preserve"><value>Paramètres du profil</value></data>
+  <data name="Panel_Theme" xml:space="preserve"><value>Thème</value></data>
+  <data name="Panel_Accent" xml:space="preserve"><value>Couleur</value></data>
+  <data name="Panel_Bundle" xml:space="preserve"><value>Bundle</value></data>
+  <data name="Panel_StateIntro" xml:space="preserve"><value>Informations techniques et journal des opérations.</value></data>
+
   <data name="TitleBar_Tooltip" xml:space="preserve"><value>Envoyer cette fenêtre vers un autre bureau virtuel</value></data>
   <data name="TitleBar_WindowTitle" xml:space="preserve"><value>DeskSphere — Envoyer vers un autre bureau</value></data>
   <data name="TitleBar_AutomationName" xml:space="preserve"><value>Envoyer vers un autre bureau</value></data>

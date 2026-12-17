@@ -139,6 +139,22 @@
   <data name="Integration_TitleBarLabel" xml:space="preserve"><value>Button in every window's title bar</value></data>
   <data name="Integration_TitleBarNote" xml:space="preserve"><value>A button appears to the left of Minimize / Maximize / Close on the active window: it sends the window to another virtual desktop.</value></data>
 
+  <data name="Panel_Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Panel_State" xml:space="preserve"><value>State</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Panel_NoProfile" xml:space="preserve"><value>No profile selected</value></data>
+  <data name="Panel_StateProfile" xml:space="preserve"><value>Profile status</value></data>
+  <data name="Panel_Active" xml:space="preserve"><value>Active</value></data>
+  <data name="Panel_DesktopFolder" xml:space="preserve"><value>Desktop folder</value></data>
+  <data name="Common_NotSet" xml:space="preserve"><value>Not set</value></data>
+  <data name="Panel_Wallpaper" xml:space="preserve"><value>Wallpaper</value></data>
+  <data name="Panel_VirtualDesktop" xml:space="preserve"><value>Linked virtual desktop</value></data>
+  <data name="Panel_ProfileSettings" xml:space="preserve"><value>Profile settings</value></data>
+  <data name="Panel_Theme" xml:space="preserve"><value>Theme</value></data>
+  <data name="Panel_Accent" xml:space="preserve"><value>Color</value></data>
+  <data name="Panel_Bundle" xml:space="preserve"><value>Bundle</value></data>
+  <data name="Panel_StateIntro" xml:space="preserve"><value>Technical information and operation log.</value></data>
+
   <data name="TitleBar_Tooltip" xml:space="preserve"><value>Send this window to another virtual desktop</value></data>
   <data name="TitleBar_WindowTitle" xml:space="preserve"><value>DeskSphere — Send to another desktop</value></data>
   <data name="TitleBar_AutomationName" xml:space="preserve"><value>Send to another desktop</value></data>

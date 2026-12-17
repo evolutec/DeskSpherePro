@@ -1,0 +1,98 @@
+<UserControl x:Class="DeskSphere.App.ProfilePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:DeskSphere.App.Localization"
+             Background="{DynamicResource DsBackground}"
+             Foreground="{DynamicResource DsForeground}"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch">
+    <Border Padding="28,28,28,28" Background="Transparent">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- En-tête du panneau Profil -->
+            <DockPanel Grid.Row="0" Margin="0,0,0,18">
+                <Button x:Name="CloseButton"
+                        DockPanel.Dock="Right"
+                        Content="✕"
+                        FontSize="15"
+                        FontWeight="SemiBold"
+                        Width="34"
+                        Height="34"
+                        Padding="0"
+                        Style="{StaticResource Ds.Button.Ghost}"
+                        ToolTip="{loc:Loc Common_Close}"
+                        AutomationProperties.Name="{loc:Loc Common_Close}"
+                        Click="CloseButton_Click" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="HeaderTitleText"
+                               Text="{loc:Loc Tab_Profile}"
+                               Style="{StaticResource Ds.Text.Heading}"
+                               FontSize="20"
+                               Margin="0,0,0,4" />
+                    <TextBlock x:Name="HeaderSubtitleText"
+                               Text="{loc:Loc Profile_InfoHeading}"
+                               Style="{StaticResource Ds.Text.Subheading}"
+                               FontSize="13.5"
+                               TextWrapping="Wrap"
+                               Margin="0" />
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Contenu -->
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="0,0,12,0">
+                <StackPanel Margin="0">
+                    <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Profile_InfoHeading}"
+                                       Style="{StaticResource Ds.Text.Heading}"
+                                       FontSize="16"
+                                       Margin="0,0,0,14" />
+
+                            <TextBlock Text="{loc:Loc Profile_Name}"
+                                       Style="{StaticResource Ds.Text.Label}" />
+                            <TextBox x:Name="ProfileNameBox"
+                                     Style="{StaticResource Ds.Input.Text}"
+                                     Margin="0,0,0,18"
+                                     TextChanged="ProfileNameBox_TextChanged"
+                                     KeyDown="ProfileNameBox_KeyDown" />
+
+                            <WrapPanel Margin="0,0,0,4">
+                                <Button x:Name="SaveProfileButton"
+                                        Content="{loc:Loc Profile_Save}"
+                                        Click="SaveButton_Click"
+                                        Style="{StaticResource Ds.Button.Primary}"
+                                        Margin="0,0,8,8" />
+                                <Button x:Name="SwitchProfileButton"
+                                        Content="{loc:Loc Tray_SwitchToProfile}"
+                                        Click="SwitchButton_Click"
+                                        Style="{StaticResource Ds.Button.Secondary}"
+                                        Margin="0,0,8,8" />
+                                <Button x:Name="DeleteProfileButton"
+                                        Content="{loc:Loc Common_Delete}"
+                                        Click="DeleteButton_Click"
+                                        Style="{StaticResource Ds.Button.Danger}"
+                                        Margin="0,0,8,8" />
+                                <Button Content="{loc:Loc Common_Cancel}"
+                                        Click="CloseButton_Click"
+                                        Style="{StaticResource Ds.Button.Ghost}"
+                                        Margin="0,0,0,8" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock TextWrapping="Wrap"
+                               Foreground="{DynamicResource DsMuted}"
+                               FontSize="12"
+                               Text="{loc:Loc Profile_Note}" />
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</UserControl>

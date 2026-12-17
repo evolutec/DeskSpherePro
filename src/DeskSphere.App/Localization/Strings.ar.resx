@@ -139,6 +139,22 @@
   <data name="Integration_TitleBarLabel" xml:space="preserve"><value>زر في شريط عنوان كل النوافذ</value></data>
   <data name="Integration_TitleBarNote" xml:space="preserve"><value>يظهر زر على يسار تصغير / تكبير / إغلاق النافذة النشطة: يرسلها إلى سطح افتراضي آخر.</value></data>
 
+  <data name="Panel_Settings" xml:space="preserve"><value>الإعدادات</value></data>
+  <data name="Panel_State" xml:space="preserve"><value>الحالة</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>إغلاق</value></data>
+  <data name="Panel_NoProfile" xml:space="preserve"><value>لا يوجد ملف تحديد ملف شخصي</value></data>
+  <data name="Panel_StateProfile" xml:space="preserve"><value>حالة الملف الشخصي</value></data>
+  <data name="Panel_Active" xml:space="preserve"><value>نشط</value></data>
+  <data name="Panel_DesktopFolder" xml:space="preserve"><value>مجلد سطح المكتب</value></data>
+  <data name="Common_NotSet" xml:space="preserve"><value>غير مضبوط</value></data>
+  <data name="Panel_Wallpaper" xml:space="preserve"><value>خلفية الشاشة</value></data>
+  <data name="Panel_VirtualDesktop" xml:space="preserve"><value>سطح افتراضي مرتبط</value></data>
+  <data name="Panel_ProfileSettings" xml:space="preserve"><value>إعدادات الملف الشخصي</value></data>
+  <data name="Panel_Theme" xml:space="preserve"><value>السمة</value></data>
+  <data name="Panel_Accent" xml:space="preserve"><value>اللون</value></data>
+  <data name="Panel_Bundle" xml:space="preserve"><value>الحزمة</value></data>
+  <data name="Panel_StateIntro" xml:space="preserve"><value>معلومات فنية وسجل العمليات.</value></data>
+
   <data name="TitleBar_Tooltip" xml:space="preserve"><value>إرسال هذه النافذة إلى سطح افتراضي آخر</value></data>
   <data name="TitleBar_WindowTitle" xml:space="preserve"><value>DeskSphere — إرسال إلى سطح آخر</value></data>
   <data name="TitleBar_AutomationName" xml:space="preserve"><value>إرسال إلى سطح آخر</value></data>

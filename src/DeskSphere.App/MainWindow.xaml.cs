@@ -82,6 +82,15 @@ public partial class MainWindow : Window
     private DesktopProfile? _selected;
     private string _currentTheme = "Dark";
     private string _currentBundle = "Classique";
+    private bool _isSettingsOpen;
+    private bool _isStateOpen;
+    private bool _isProfileOpen;
+    // Contrôles des onglets supprimés (État / Paramètres) — conservés pour que les
+    // panneaux slide-over puissent appeler les méthodes publiques de MainWindow.
+    private TextBlock? StateInfo;
+    private ListBox? FeaturesList;
+    private TextBox? LogBox;
+    private CheckBox? TitleBarMoverCheck;
     public ObservableCollection<WallpaperItem> AvailableWallpapers { get; } = new();
 
     // DwmSetWindowAttribute pour colorer la barre de titre (Windows 10 2004+ / 11)
@@ -95,6 +104,62 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        SettingsOverlay.CloseRequested += (_, _) => CloseSettingsPanel();
+        SettingsOverlay.ThemeSelected += ApplyThemePublic;
+        SettingsOverlay.AccentSelected += ApplyAccentColorPublic;
+        SettingsOverlay.BundleSelected += bundle =>
+        {
+            ApplyBundlePublic(bundle);
+            SyncSettingsOverlay();
+        };
+        SettingsOverlay.LanguageSelected += code =>
+        {
+            Loc.SetLanguage(code);
+            SetLanguageMeta(code);
+            FlowDirection = Loc.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        };
+        SettingsOverlay.TitleBarMoverToggled += enabled =>
+        {
+            SetTitleBarMoverMeta(enabled);
+            if (enabled) StartTitleBarMoverPublic();
+            else StopTitleBarMoverPublic();
+        };
+
+        StateOverlay.CloseRequested += (_, _) => CloseStatePanel();
+        StateOverlay.RefreshRequested += (_, _) => RefreshStateOverlay();
+        StateOverlay.ClearLogsRequested += (_, _) =>
+        {
+            FileLog.ClearToday();
+            RefreshStateOverlay();
+            SetStatus("Journaux effacés.");
+        };
+
+        ProfileOverlay.CloseRequested += (_, _) => CloseProfilePanel();
+        ProfileOverlay.SaveRequested += (name, isCreation) =>
+        {
+            if (isCreation)
+            {
+                if (CreateNewProfile(name))
+                    CloseProfilePanel();
+            }
+            else
+            {
+                if (TrySaveProfile(name))
+                    CloseProfilePanel();
+            }
+        };
+        ProfileOverlay.SwitchRequested += (_, _) =>
+        {
+            if (_selected is not null && _orchestrator.SwitchTo(_selected))
+                SelectProfileBySlug(_selected.Slug);
+            CloseProfilePanel();
+        };
+        ProfileOverlay.DeleteRequested += (_, _) =>
+        {
+            DeleteProfileFromProfile_Click(this, new RoutedEventArgs());
+            CloseProfilePanel();
+        };
 
         // Gère le scroll de la souris dans l'onglet Icônes : route les événements
         // molette du ListBox vers le ScrollViewer parent, afin que le scroll fonctionne
@@ -254,34 +319,25 @@ public partial class MainWindow : Window
 
         ApplyTheme(savedTheme);
         ApplyAccentColor(savedAccent);
-        UpdateThemeButtonStates(savedTheme);
-        UpdateAccentButtonStates(savedAccent);
 
         // Langue : META (durable) > options > culture Windows
         string? savedLang = _store.GetMeta("ui.language");
         Loc.SetLanguage(AppCulture.Resolve(savedLang, App.Options?.Ui.Language));
-        PopulateLanguagePanel();
-        Loc.LanguageChanged += (_, _) =>
-        {
-            PopulateLanguagePanel();
-            // Flux RTL pour l'arabe (déclenché pour tout changement de langue, clic ou démarrage).
-            FlowDirection = Loc.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-        };
         // Appliquer RTL au démarrage si l'arabe est déjà sélectionné
         FlowDirection = Loc.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
         string savedBundle = _store.GetMeta("ui.bundle") ?? App.Options?.Ui.Bundle ?? "Classique";
         _currentBundle = savedBundle;
         if (Bundles.ContainsKey(savedBundle)) ApplyBundle(savedBundle);
-        UpdateBundleButtonStates(savedBundle);
 
         // Intégrations Windows : raccourcis « Envoyer vers » par profil + bouton de barre de titre.
-        // Valeurs par défaut activées ; réglages dans l'onglet Paramètres.
+        // Valeurs par défaut activées ; réglages dans le panneau Paramètres.
         _initializingIntegrations = true;
         try
         {
             bool titleBarEnabled = (_store.GetMeta("ui.titleBarMover") ?? "1") != "0";
-            TitleBarMoverCheck.IsChecked = titleBarEnabled;
+            if (TitleBarMoverCheck is not null)
+                TitleBarMoverCheck.IsChecked = titleBarEnabled;
             // Raccourcis « Envoyer vers » désactivés pour l'instant : on ne crée plus le lot.
             SyncSendToShortcuts();
             if (titleBarEnabled) StartTitleBarMover();
@@ -378,19 +434,13 @@ public partial class MainWindow : Window
         _selected = ProfilesList.SelectedItem as DesktopProfile;
         if (_selected is null)
         {
-            ProfileNameBox.Text = ""; ProfileSlugBox.Text = "";
-            WallpaperPathBox.Text = ""; DesktopFolderBox.Text = "";
-            VirtualDesktopInfo.Text = "";
+            WallpaperPathBox.Text = "";
             RefreshWallpaperBadge();
             SyncEditedTaskbarProfile();
             return;
         }
-        ProfileNameBox.Text = _selected.Name;
-        ProfileSlugBox.Text = _selected.Slug;
         WallpaperPathBox.Text = _selected.WallpaperPath ?? "";
-        DesktopFolderBox.Text = _selected.DesktopFolderPath ?? DeskPaths.DesktopFolderForSlug(_selected.Slug);
         _loadedVdGuid = _selected?.VirtualDesktopGuid;
-        RefreshVirtualDesktopInfo();
         QueueCatalogLoad();
         RefreshWallpaperBadge();
         // L'onglet barre édite le profil sélectionné : charger SON fichier.
@@ -456,37 +506,47 @@ public partial class MainWindow : Window
 
     private void MoreOptionsProfileFromList_Click(object sender, RoutedEventArgs e)
     {
-        // Placeholder: no action for now
-    }
-
-    private void RefreshVirtualDesktopInfo()
-    {
-        if (_selected?.VirtualDesktopGuid is not { } g)
+        if (sender is Button btn && btn.Tag is DesktopProfile profile)
         {
-            VirtualDesktopInfo.Text = Loc.Get("VdInfo_NoneLinked");
-            return;
+            SelectProfileBySlug(profile.Slug);
+            OpenProfilePanel(isCreationMode: false);
         }
-        string name = _virtualDesktops.TryGetDesktopName(g, out string? n) && !string.IsNullOrEmpty(n) ? Loc.Format("VdInfo_NameSuffixFormat", n) : "";
-        VirtualDesktopInfo.Text = Loc.Format("VdInfo_LinkedFormat", name, g);
     }
 
     private void NewProfile_Click(object sender, RoutedEventArgs e)
     {
-        // Nettoie les résidus de profils supprimés précédemment (libère leurs slugs).
-        _store.PurgeDeletedProfiles();
+        OpenProfilePanel(isCreationMode: true);
+    }
 
+    private string GenerateDefaultNewProfileName()
+    {
+        _store.PurgeDeletedProfiles();
         string baseName = Loc.Get("Profile_NewName");
         string slug = DeskPaths.Slugify(baseName);
         string candidate = slug;
         int n = 2;
         while (_store.GetProfile(candidate) is not null)
             candidate = $"{slug}-{n++}";
+        return n == 2 && candidate == slug ? baseName : $"{baseName} {n - 1}";
+    }
+
+    private bool CreateNewProfile(string rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            SetStatus(Loc.Get("Status_EmptyName"));
+            return false;
+        }
+
+        _store.PurgeDeletedProfiles();
+        string name = rawName.Trim();
+        string slug = SlugForName(name, selfId: "", selfSlug: "");
 
         var profile = new DesktopProfile
         {
-            Name = n == 2 && candidate == slug ? baseName : $"{baseName} {n - 1}",
-            Slug = candidate,
-            DesktopFolderPath = DeskPaths.DesktopFolderForSlug(candidate),
+            Name = name,
+            Slug = slug,
+            DesktopFolderPath = DeskPaths.DesktopFolderForSlug(slug),
             SortOrder = _store.ListProfiles().Count,
         };
         Directory.CreateDirectory(profile.DesktopFolderPath);
@@ -494,8 +554,9 @@ public partial class MainWindow : Window
         _store.Audit("profile.created", JsonSerializer.Serialize(new { profile.Id, profile.Slug }));
         RefreshProfiles();
         SyncSendToShortcuts();
-        SelectProfileBySlug(candidate);
+        SelectProfileBySlug(slug);
         SetStatus(Loc.Format("Status_ProfileCreatedFormat", profile.Name));
+        return true;
     }
 
     private void DeleteProfile_Click(object sender, RoutedEventArgs e)
@@ -601,12 +662,6 @@ public partial class MainWindow : Window
         return vdKept;
     }
 
-    /// <summary>Aperçu en direct du slug dérivé du nom (le slug suit le nom : même nom → même slug).</summary>
-    private void ProfileNameBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        ProfileSlugBox.Text = DeskPaths.Slugify(ProfileNameBox.Text);
-    }
-
     /// <summary>
     /// Slug déduit du nom, dédupliqué (-2, -3…) si un autre profil le porte déjà en base
     /// OU si un dossier résiduel (Desktops\ ou HiddenIcons\) existe déjà à ce slug :
@@ -639,12 +694,13 @@ public partial class MainWindow : Window
     /// <summary>Enregistre le profil depuis l'écran. Retourne false si l'enregistrement a échoué :
     /// les appelants (Appliquer, Lier un bureau) doivent alors ABANDONNER au lieu de basculer
     /// sur l'ancien profil — c'est ce qui « copiait » les icônes d'un profil mal renommé.</summary>
-    private bool TrySaveProfile()
+    private bool TrySaveProfile(string? overrideName = null)
     {
         if (_selected is null) { SetStatus(Loc.Get("Status_SelectProfile")); return false; }
-        if (string.IsNullOrWhiteSpace(ProfileNameBox.Text)) { SetStatus(Loc.Get("Status_EmptyName")); return false; }
+        string rawName = overrideName ?? (_isProfileOpen ? ProfileOverlay.ProfileName : _selected.Name);
+        if (string.IsNullOrWhiteSpace(rawName)) { SetStatus(Loc.Get("Status_EmptyName")); return false; }
 
-        string newName = ProfileNameBox.Text.Trim();
+        string newName = rawName.Trim();
         string newSlug = SlugForName(newName, _selected.Id, _selected.Slug);
         string oldSlug = _selected.Slug;
         bool slugChanged = !string.Equals(oldSlug, newSlug, StringComparison.OrdinalIgnoreCase);
@@ -664,7 +720,6 @@ public partial class MainWindow : Window
             Directory.CreateDirectory(newComputed);
             if (string.Equals(_selected.DesktopFolderPath, oldComputed, StringComparison.OrdinalIgnoreCase))
                 _selected.DesktopFolderPath = newComputed;
-            DesktopFolderBox.Text = _selected.DesktopFolderPath ?? newComputed;
             _selected.Slug = newSlug;
 
             // La barre du profil suit le slug : déplacer son fichier de réglages
@@ -698,7 +753,6 @@ public partial class MainWindow : Window
 
         _selected.Name = newName;
         _selected.WallpaperPath = string.IsNullOrWhiteSpace(WallpaperPathBox.Text) ? null : WallpaperPathBox.Text.Trim();
-        _selected.DesktopFolderPath = string.IsNullOrWhiteSpace(DesktopFolderBox.Text) ? _selected.DesktopFolderPath : DesktopFolderBox.Text.Trim();
         _selected.SettingsJson = "{}"; // la redirection du dossier Bureau par profil est abandonnée (voir orchestrateur)
 
         // Anti-écrasement du lien VD : si le GUID n'a pas été touché sur cet objet depuis
@@ -729,7 +783,6 @@ public partial class MainWindow : Window
         string vdNote = EnsureLinkedVirtualDesktop(_selected);
 
         RefreshProfiles();
-        RefreshVirtualDesktopInfo();
         string savedStatus = slugChanged
             ? Loc.Format("Status_ProfileSavedRenamedSlugFormat", oldSlug, newSlug)
             : Loc.Get("Status_ProfileSaved");
@@ -1106,10 +1159,8 @@ public partial class MainWindow : Window
                     _store.UpsertProfile(target);
                     SyncSelectedVdGuid(target);
                     note = Loc.Format("Status_VdAssociatedFormat", target.Name, vdId);
-                    RefreshVirtualDesktopInfo();
                 }
             }
-            IconInfo.Text = _icons.GetStatus().Detail;
             SetStatus(itemsNote + note);
         }
         catch (Exception ex)
@@ -1130,7 +1181,6 @@ public partial class MainWindow : Window
             (desktop is Guid expected && (!_virtualDesktops.TryGetCurrentDesktopId(out Guid now) || now != expected)));
         if (placed == layout.Count) _orchestrator.AllowLayoutCapture();
         else _orchestrator.BlockLayoutCapture();
-        IconInfo.Text = _icons.GetStatus().Detail;
         SetStatus(Loc.Format("Status_IconsRestoredFormat", placed, layout.Count));
     }
 
@@ -1181,7 +1231,7 @@ public partial class MainWindow : Window
             if (ok)
             {
                 if (_selected is not null && _selected.Id == previousActiveId &&
-                    ProfileNameBox.Text.Trim() == _selected.Name &&
+                    (!_isProfileOpen || ProfileOverlay.ProfileName.Trim() == _selected.Name) &&
                     (WallpaperPathBox.Text.Trim() == (_selected.WallpaperPath ?? "")))
                     SelectProfileBySlug(profile.Slug);
                 else
@@ -1737,7 +1787,6 @@ public partial class MainWindow : Window
         if (_selected?.Id != profile.Id) return;
         _selected.VirtualDesktopGuid = profile.VirtualDesktopGuid;
         _loadedVdGuid = profile.VirtualDesktopGuid;
-        RefreshVirtualDesktopInfo();
     }
 
     // ---------- Icônes par profil (visibilité) ----------
@@ -1978,39 +2027,48 @@ public partial class MainWindow : Window
     {
         try
         {
-            FeaturesList.Items.Clear();
-            var vd = _virtualDesktops.GetStatus();
-            FeaturesList.Items.Add(Loc.Format("Feature_VirtualDesktopsFormat", vd.State, vd.Detail));
-            var ic = _icons.GetStatus();
-            FeaturesList.Items.Add(Loc.Format("Feature_IconsFormat", ic.State, ic.Detail));
-            string? displayedFolder = _folders.GetCurrentDesktopFolder();
-            FeaturesList.Items.Add(Loc.Format("Feature_DesktopFolderFormat", displayedFolder ?? Loc.Get("Common_Unreadable")) +
-                (_folders.IsOneDriveManaged() ? Loc.Get("Feature_OneDriveSuffix") : ""));
-            FeaturesList.Items.Add(DesktopFolderService.IsDeskSphereProfileFolder(displayedFolder)
-                ? Loc.Get("Feature_LegacyWarning")
-                : Loc.Get("Feature_RegistryOriginal"));
+            if (FeaturesList is not null)
+            {
+                FeaturesList.Items.Clear();
+                var vd = _virtualDesktops.GetStatus();
+                FeaturesList.Items.Add(Loc.Format("Feature_VirtualDesktopsFormat", vd.State, vd.Detail));
+                var ic = _icons.GetStatus();
+                FeaturesList.Items.Add(Loc.Format("Feature_IconsFormat", ic.State, ic.Detail));
+                string? displayedFolder = _folders.GetCurrentDesktopFolder();
+                FeaturesList.Items.Add(Loc.Format("Feature_DesktopFolderFormat", displayedFolder ?? Loc.Get("Common_Unreadable")) +
+                    (_folders.IsOneDriveManaged() ? Loc.Get("Feature_OneDriveSuffix") : ""));
+                FeaturesList.Items.Add(DesktopFolderService.IsDeskSphereProfileFolder(displayedFolder)
+                    ? Loc.Get("Feature_LegacyWarning")
+                    : Loc.Get("Feature_RegistryOriginal"));
+            }
 
             string vdCurrent = _virtualDesktops.TryGetCurrentDesktopId(out Guid id)
                 ? id.ToString()
                 : Loc.Get("Common_Unknown");
-            StateInfo.Text = Loc.Format("State_InfoFormat", _virtualDesktops.Build, vdCurrent);
+            if (StateInfo is not null)
+                StateInfo.Text = Loc.Format("State_InfoFormat", _virtualDesktops.Build, vdCurrent);
 
             string logFile = Path.Combine(DeskPaths.LogsDir, $"desksphere-{DateTime.Now:yyyyMMdd}.log");
             if (File.Exists(logFile))
             {
                 var lines = File.ReadAllLines(logFile);
                 var last50 = lines.Skip(Math.Max(0, lines.Length - 50)).Reverse().ToArray();
-                LogBox.Text = Loc.Get("State_LogHeader") + "\n" + string.Join("\n", last50);
-                LogBox.ScrollToHome();
+                if (LogBox is not null)
+                {
+                    LogBox.Text = Loc.Get("State_LogHeader") + "\n" + string.Join("\n", last50);
+                    LogBox.ScrollToHome();
+                }
             }
             else
             {
-                LogBox.Text = Loc.Get("State_LogEmpty");
+                if (LogBox is not null)
+                    LogBox.Text = Loc.Get("State_LogEmpty");
             }
         }
         catch (Exception ex)
         {
-            StateInfo.Text = Loc.Format("State_UnreadableFormat", ex.Message);
+            if (StateInfo is not null)
+                StateInfo.Text = Loc.Format("State_UnreadableFormat", ex.Message);
         }
     }
 
@@ -2135,108 +2193,6 @@ public partial class MainWindow : Window
         FileLog.Write("vd", "Bouton barre de titre : service arrêté");
     }
 
-    private void IntegrationCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializingIntegrations) return;
-
-        if (sender == TitleBarMoverCheck)
-        {
-            bool enabled = TitleBarMoverCheck.IsChecked == true;
-            _store.SetMeta("ui.titleBarMover", enabled ? "1" : "0");
-            _store.Audit("ui.titleBarMover", JsonSerializer.Serialize(new { enabled }));
-            if (enabled) StartTitleBarMover(); else StopTitleBarMover();
-        }
-    }
-
-    private void ThemeButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button button) return;
-        string tag = button.Tag?.ToString() ?? "Dark";
-        _currentBundle = "Personnalisé";
-        _currentTheme = tag;
-        ApplyTheme(tag);
-        _store.SetMeta("ui.theme", tag);
-        _store.SetMeta("ui.bundle", _currentBundle);
-        _store.Audit("ui.theme.changed", JsonSerializer.Serialize(new { theme = tag }));
-        UpdateThemeButtonStates(tag);
-        UpdateBundleButtonStates(_currentBundle);
-    }
-
-    private void UpdateThemeButtonStates(string activeTag)
-    {
-        SetThemeButtonStyle(BtnThemeDark, activeTag == "Dark");
-        SetThemeButtonStyle(BtnThemeLight, activeTag == "Light");
-        SetThemeButtonStyle(BtnThemeSystem, activeTag == "System");
-    }
-
-    private void SetThemeButtonStyle(Button? button, bool active)
-    {
-        if (button is null) return;
-        var resources = Application.Current.Resources;
-        if (active)
-        {
-            button.Background = new SolidColorBrush((Color)resources["DsAccentColor"]!);
-            button.BorderBrush = new SolidColorBrush((Color)resources["DsAccentColor"]!);
-            button.Foreground = GetAccentForeground((Color)resources["DsAccentColor"]!);
-        }
-        else
-        {
-            // Retour au style du bouton (Secondary : bordure seule),
-            // comme les autres boutons d'action de l'application.
-            button.ClearValue(Control.BackgroundProperty);
-            button.ClearValue(Control.BorderBrushProperty);
-            button.ClearValue(Control.ForegroundProperty);
-        }
-    }
-
-    private void AccentButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button button) return;
-        string hex = button.Tag?.ToString() ?? "#6366F1";
-        _currentBundle = "Personnalisé";
-        ApplyAccentColor(hex);
-        ApplyWindowCaptionColor();
-        _store.SetMeta("ui.accent", hex);
-        _store.SetMeta("ui.bundle", _currentBundle);
-        _store.Audit("ui.accent.changed", JsonSerializer.Serialize(new { accent = hex }));
-        UpdateAccentButtonStates(hex);
-        UpdateBundleButtonStates(_currentBundle);
-    }
-
-    private void UpdateAccentButtonStates(string activeHex)
-    {
-        SetAccentButtonStyle(BtnAccentIndigo, activeHex == "#6366F1");
-        SetAccentButtonStyle(BtnAccentBleu, activeHex == "#3B82F6");
-        SetAccentButtonStyle(BtnAccentEmerade, activeHex == "#10B981");
-        SetAccentButtonStyle(BtnAccentRose, activeHex == "#EC4899");
-        SetAccentButtonStyle(BtnAccentOrange, activeHex == "#F59E0B");
-        SetAccentButtonStyle(BtnAccentViolet, activeHex == "#A855F7");
-    }
-
-    private void SetAccentButtonStyle(Button? button, bool active)
-    {
-        if (button is null) return;
-        var resources = Application.Current.Resources;
-        var tag = button.Tag?.ToString() ?? "#6366F1";
-        var color = System.Windows.Media.ColorConverter.ConvertFromString(tag) as System.Windows.Media.Color?;
-        if (color is null) return;
-
-        if (active)
-        {
-            button.Background = new SolidColorBrush(color.Value);
-            button.BorderBrush = new SolidColorBrush(color.Value);
-            button.Foreground = GetAccentForeground(color.Value);
-        }
-        else
-        {
-            button.Background = new SolidColorBrush(color.Value);
-            button.BorderBrush = new SolidColorBrush((Color)resources["DsBorderColor"]!);
-            button.Foreground = GetAccentForeground(color.Value);
-        }
-        button.Content = active ? "✓" : string.Empty;
-        button.Opacity = active ? 1.0 : 0.72;
-    }
-
     // ----- Bundles de couleurs -----
 
     private record BundleColors(string Name, string Accent, string Bg, string Surface, string Panel, string Foreground,
@@ -2257,20 +2213,6 @@ public partial class MainWindow : Window
         ["Aurora"] = new BundleColors("Aurora", "#EC4899", "#0A0A0C", "#141418", "#1E1E26", "#F9A8D4",
             "#C45499", "#2C2C36", "#3E3E49"),
     };
-
-    private void BundleButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button button) return;
-        string tag = button.Tag?.ToString() ?? "Classique";
-        _currentBundle = tag;
-        ApplyBundle(tag);
-        _store.SetMeta("ui.bundle", tag);
-        _store.SetMeta("ui.theme", _currentTheme);
-        if (Bundles.TryGetValue(tag, out var selectedBundle))
-            _store.SetMeta("ui.accent", selectedBundle.Accent);
-        _store.Audit("ui.bundle.changed", JsonSerializer.Serialize(new { bundle = tag }));
-        UpdateBundleButtonStates(tag);
-    }
 
     private void ApplyBundle(string bundleKey)
     {
@@ -2305,68 +2247,12 @@ public partial class MainWindow : Window
         RecreateBrushes(resources);
         ForceVisualRefresh(this);
         ApplyWindowCaptionColor();
-        UpdateThemeButtonStates(_currentTheme);
-        UpdateAccentButtonStates(bc.Accent);
-        UpdateBundleButtonStates(bundleKey);
     }
 
     private static System.Windows.Media.Color ParseHex(string hex)
     {
         var c = System.Windows.Media.ColorConverter.ConvertFromString(hex) as System.Windows.Media.Color?;
         return c ?? System.Windows.Media.Colors.Indigo;
-    }
-
-    private void UpdateBundleButtonStates(string activeKey)
-    {
-        SetBundleButtonStyle(BtnBundleClassique, activeKey == "Classique");
-        SetBundleButtonStyle(BtnBundleSunrise, activeKey == "Sunrise");
-        SetBundleButtonStyle(BtnBundleForest, activeKey == "Forest");
-        SetBundleButtonStyle(BtnBundleOcean, activeKey == "Ocean");
-        SetBundleButtonStyle(BtnBundleMidnight, activeKey == "Midnight");
-        SetBundleButtonStyle(BtnBundleAurora, activeKey == "Aurora");
-    }
-
-    private void PopulateLanguagePanel()
-    {
-        LanguagePanel.Children.Clear();
-        foreach (var (code, nativeName) in AppCulture.Supported)
-        {
-            var btn = new RadioButton
-            {
-                Content = nativeName,
-                GroupName = "LanguageGroup",
-                IsChecked = string.Equals(Loc.Current, code, StringComparison.Ordinal),
-            };
-            // Même design que les boutons d'action (Secondary au repos, Primary coché).
-            if (TryFindResource("Ds.LanguageButton") is Style langStyle) btn.Style = langStyle;
-            btn.Checked += (s, e) =>
-            {
-                Loc.SetLanguage(code);
-                // Persister la préférence (META « ui.language », relue au démarrage avant les options)
-                _store.SetMeta("ui.language", code);
-            };
-            LanguagePanel.Children.Add(btn);
-        }
-    }
-
-    private void SetBundleButtonStyle(Button? button, bool active)
-    {
-        if (button is null) return;
-        var resources = Application.Current.Resources;
-        if (active)
-        {
-            button.Background = new SolidColorBrush((Color)resources["DsAccentColor"]!);
-            button.BorderBrush = new SolidColorBrush((Color)resources["DsAccentColor"]!);
-            button.Foreground = GetAccentForeground((Color)resources["DsAccentColor"]!);
-        }
-        else
-        {
-            // Retour au style du bouton (Secondary : bordure seule),
-            // comme les autres boutons d'action de l'application.
-            button.ClearValue(Control.BackgroundProperty);
-            button.ClearValue(Control.BorderBrushProperty);
-            button.ClearValue(Control.ForegroundProperty);
-        }
     }
 
     private void ApplyTheme(string mode)
@@ -2407,8 +2293,6 @@ public partial class MainWindow : Window
         RecreateBrushes(resources);
         ForceVisualRefresh(this);
         ApplyWindowCaptionColor();
-        UpdateThemeButtonStates(mode);
-        UpdateBundleButtonStates(_currentBundle);
     }
 
     private void ApplyAccentColor(string hex)
@@ -2431,9 +2315,6 @@ public partial class MainWindow : Window
         ForceVisualRefresh(this);
         _titleBarMover?.SetAccent(hex);
         ApplyWindowCaptionColor();
-        UpdateThemeButtonStates(_currentTheme);
-        UpdateAccentButtonStates(hex);
-        UpdateBundleButtonStates(_currentBundle);
     }
 
     private static void SetColor(System.Windows.ResourceDictionary resources, string key, byte r, byte g, byte b)
@@ -2553,6 +2434,15 @@ public partial class MainWindow : Window
         catch
         {
             // DWM non disponible ou ancienne version de Windows : on garde le thème système
+        }
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (WindowState == WindowState.Minimized)
+        {
+            Hide();
         }
     }
 
@@ -3062,6 +2952,290 @@ public partial class MainWindow : Window
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MONITORINFO { public uint cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+
+    // ======== NOUVEAUX ICONES DE BAS DE LA SIDEBAR ========
+
+    private void StateIcon_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleStatePanel();
+    }
+
+    private void SettingsIcon_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleSettingsPanel();
+    }
+
+    public void ToggleStatePanel()
+    {
+        if (_isStateOpen)
+            CloseStatePanel();
+        else
+            OpenStatePanel();
+    }
+
+    public void OpenStatePanel()
+    {
+        if (_isStateOpen) return;
+        if (_isSettingsOpen) CloseSettingsPanel();
+        if (_isProfileOpen) CloseProfilePanel();
+        _isStateOpen = true;
+
+        RefreshStateOverlay();
+        AnimateOverlayOpen(StateOverlayContainer, StateSlideTransform);
+    }
+
+    public void CloseStatePanel()
+    {
+        if (!_isStateOpen) return;
+        _isStateOpen = false;
+        AnimateOverlayClose(StateOverlayContainer, StateSlideTransform, () => !_isStateOpen);
+    }
+
+    public void OpenProfilePanel(bool isCreationMode)
+    {
+        if (_isSettingsOpen) CloseSettingsPanel();
+        if (_isStateOpen) CloseStatePanel();
+
+        string initialName = isCreationMode
+            ? GenerateDefaultNewProfileName()
+            : (_selected?.Name ?? "");
+        bool canDelete = !isCreationMode && _store.ListProfiles().Count > 1;
+        ProfileOverlay.Load(initialName, isCreationMode, canDelete);
+
+        if (!_isProfileOpen)
+        {
+            _isProfileOpen = true;
+            AnimateOverlayOpen(ProfileOverlayContainer, ProfileSlideTransform);
+        }
+    }
+
+    public void CloseProfilePanel()
+    {
+        if (!_isProfileOpen) return;
+        _isProfileOpen = false;
+        AnimateOverlayClose(ProfileOverlayContainer, ProfileSlideTransform, () => !_isProfileOpen);
+    }
+
+    public void ToggleSettingsPanel()
+    {
+        if (_isSettingsOpen)
+            CloseSettingsPanel();
+        else
+            OpenSettingsPanel();
+    }
+
+    public void OpenSettingsPanel()
+    {
+        if (_isSettingsOpen) return;
+        if (_isStateOpen) CloseStatePanel();
+        if (_isProfileOpen) CloseProfilePanel();
+        _isSettingsOpen = true;
+
+        SyncSettingsOverlay();
+        AnimateOverlayOpen(SettingsOverlayContainer, SettingsSlideTransform);
+    }
+
+    public void CloseSettingsPanel()
+    {
+        if (!_isSettingsOpen) return;
+        _isSettingsOpen = false;
+        AnimateOverlayClose(SettingsOverlayContainer, SettingsSlideTransform, () => !_isSettingsOpen);
+    }
+
+    private void AnimateOverlayOpen(FrameworkElement container, System.Windows.Media.TranslateTransform transform)
+    {
+        container.Visibility = Visibility.Visible;
+        double width = MainContentHost.ActualWidth > 0
+            ? MainContentHost.ActualWidth
+            : Math.Max(400, ActualWidth - 280);
+
+        transform.X = -width;
+        var animation = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = -width,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(280),
+            EasingFunction = new System.Windows.Media.Animation.CubicEase
+            {
+                EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+            }
+        };
+        transform.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, animation);
+    }
+
+    private void AnimateOverlayClose(FrameworkElement container, System.Windows.Media.TranslateTransform transform, Func<bool> stillClosed)
+    {
+        double width = MainContentHost.ActualWidth > 0
+            ? MainContentHost.ActualWidth
+            : Math.Max(400, ActualWidth - 280);
+
+        var animation = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = transform.X,
+            To = -width,
+            Duration = TimeSpan.FromMilliseconds(220),
+            EasingFunction = new System.Windows.Media.Animation.CubicEase
+            {
+                EasingMode = System.Windows.Media.Animation.EasingMode.EaseIn
+            }
+        };
+        animation.Completed += (_, _) =>
+        {
+            if (stillClosed())
+            {
+                container.Visibility = Visibility.Collapsed;
+                transform.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, null);
+                transform.X = 0;
+            }
+        };
+        transform.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty, animation);
+    }
+
+    private void RefreshStateOverlay()
+    {
+        var profiles = _store.ListProfiles();
+        var activeId = ActiveProfileId();
+        string? activeName = activeId is not null
+            ? profiles.FirstOrDefault(p => p.Id == activeId)?.Name
+            : null;
+
+        var vdStatus = _virtualDesktops.GetStatus();
+        var icStatus = _icons.GetStatus();
+        string? folder = _folders.GetCurrentDesktopFolder();
+        string folderDetail = (folder ?? Loc.Get("Common_Unreadable")) +
+            (_folders.IsOneDriveManaged() ? Loc.Get("Feature_OneDriveSuffix") : "");
+
+        string titleBarState = GetTitleBarMoverMeta() ? "actif" : "inactif";
+        string taskbarState = _activeTaskbarSettings.Enabled ? "active" : "inactive";
+        string uiDetail = $"Barre des tâches : {taskbarState} • Bouton barre de titre : {titleBarState}";
+
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        double memoryMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+        TimeSpan uptime = DateTime.Now - proc.StartTime;
+        string uptimeText = uptime.TotalHours >= 1
+            ? $"{(int)uptime.TotalHours}h {uptime.Minutes:D2}m {uptime.Seconds:D2}s"
+            : $"{uptime.Minutes:D2}m {uptime.Seconds:D2}s";
+
+        var recentLines = FileLog.ReadRecentLines(200);
+        string logFile = Path.Combine(DeskPaths.LogsDir, $"desksphere-{DateTime.Now:yyyyMMdd}.log");
+        double logSizeKb = File.Exists(logFile) ? new FileInfo(logFile).Length / 1024.0 : 0.0;
+
+        var snapshot = new AppStateSnapshot(
+            TotalProfiles: profiles.Count,
+            ActiveProfileName: activeName,
+            VirtualDesktopState: vdStatus.State.ToString(),
+            WindowsBuild: _virtualDesktops.Build.ToString(),
+            MemoryMb: memoryMb,
+            UptimeText: uptimeText,
+            ShownLogLines: recentLines.Length,
+            LogFileSizeKb: logSizeKb,
+            VirtualDesktopDetail: $"{vdStatus.State} — {vdStatus.Detail}",
+            IconsDetail: $"{icStatus.State} — {icStatus.Detail}",
+            DesktopFolderDetail: folderDetail,
+            UiIntegrationsDetail: uiDetail,
+            RecentLogsText: string.Join(Environment.NewLine, recentLines));
+
+        StateOverlay.UpdateMetrics(snapshot);
+    }
+
+    private void SyncSettingsOverlay()
+    {
+        string accent = _store.GetMeta("ui.accent") ?? App.Options?.Ui.Accent ?? "#6366F1";
+        SettingsOverlay.SyncState(_currentTheme, accent, _currentBundle, Loc.Current, GetTitleBarMoverMeta());
+    }
+
+    // ---------- Exposés publics pour le SlideOverPanel ----------
+
+    public void ApplyThemePublic(string mode)
+    {
+        _currentTheme = mode;
+        ApplyTheme(mode);
+        _store.SetMeta("ui.theme", mode);
+    }
+
+    public void ApplyAccentColorPublic(string hex)
+    {
+        ApplyAccentColor(hex);
+        _store.SetMeta("ui.accent", hex);
+    }
+
+    public void ApplyBundlePublic(string tag)
+    {
+        _currentBundle = tag;
+        ApplyBundle(tag);
+        _store.SetMeta("ui.bundle", tag);
+        _store.SetMeta("ui.theme", _currentTheme);
+        if (Bundles.TryGetValue(tag, out var selectedBundle))
+            _store.SetMeta("ui.accent", selectedBundle.Accent);
+        _store.Audit("ui.bundle.changed", JsonSerializer.Serialize(new { bundle = tag }));
+    }
+
+    public void PopulateLanguagePanelPublic()
+    {
+        // Le panneau Paramètres gère désormais sa propre sélection de langue.
+    }
+
+    public void SetLanguageMeta(string code)
+    {
+        _store.SetMeta("ui.language", code);
+    }
+
+    public void SetTitleBarMoverMeta(bool enabled)
+    {
+        _store.SetMeta("ui.titleBarMover", enabled ? "1" : "0");
+        _store.Audit("ui.titleBarMover", JsonSerializer.Serialize(new { enabled }));
+    }
+
+    public bool GetTitleBarMoverMeta()
+    {
+        return (_store.GetMeta("ui.titleBarMover") ?? "1") != "0";
+    }
+
+    public void StartTitleBarMoverPublic()
+    {
+        StartTitleBarMover();
+    }
+
+    public void StopTitleBarMoverPublic()
+    {
+        StopTitleBarMover();
+    }
+
+    public void RefreshStatePublic()
+    {
+        RefreshState();
+    }
+
+    public void RestoreOriginalFolderPublic()
+    {
+        RestoreOriginalFolder_Click(null, new RoutedEventArgs());
+    }
+
+    public void BackupPublic()
+    {
+        Backup_Click(null, new RoutedEventArgs());
+    }
+
+    public string GetStateInfoText()
+    {
+        return StateInfo?.Text ?? "";
+    }
+
+    public List<string> GetFeaturesListItems()
+    {
+        var items = new List<string>();
+        if (FeaturesList != null)
+        {
+            foreach (var item in FeaturesList.Items)
+                items.Add(item?.ToString() ?? "");
+        }
+        return items;
+    }
+
+    public string GetLogBoxText()
+    {
+        return LogBox?.Text ?? "";
+    }
 }
 
 public class WallpaperItem : INotifyPropertyChanged

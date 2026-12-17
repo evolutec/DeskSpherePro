@@ -139,6 +139,22 @@
   <data name="Integration_TitleBarLabel" xml:space="preserve"><value>所有窗口标题栏中的按钮</value></data>
   <data name="Integration_TitleBarNote" xml:space="preserve"><value>活动窗口的“最小化 / 最大化 / 关闭”左侧会出现一个按钮：可将窗口发送到另一个虚拟桌面。</value></data>
 
+  <data name="Panel_Settings" xml:space="preserve"><value>设置</value></data>
+  <data name="Panel_State" xml:space="preserve"><value>状态</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>关闭</value></data>
+  <data name="Panel_NoProfile" xml:space="preserve"><value>未选择配置文件</value></data>
+  <data name="Panel_StateProfile" xml:space="preserve"><value>配置文件状态</value></data>
+  <data name="Panel_Active" xml:space="preserve"><value>活动</value></data>
+  <data name="Panel_DesktopFolder" xml:space="preserve"><value>桌面文件夹</value></data>
+  <data name="Common_NotSet" xml:space="preserve"><value>未设置</value></data>
+  <data name="Panel_Wallpaper" xml:space="preserve"><value>壁纸</value></data>
+  <data name="Panel_VirtualDesktop" xml:space="preserve"><value>关联的虚拟桌面</value></data>
+  <data name="Panel_ProfileSettings" xml:space="preserve"><value>配置文件设置</value></data>
+  <data name="Panel_Theme" xml:space="preserve"><value>主题</value></data>
+  <data name="Panel_Accent" xml:space="preserve"><value>颜色</value></data>
+  <data name="Panel_Bundle" xml:space="preserve"><value>包</value></data>
+  <data name="Panel_StateIntro" xml:space="preserve"><value>技术信息和操作日志。</value></data>
+
   <data name="TitleBar_Tooltip" xml:space="preserve"><value>将此窗口发送到另一个虚拟桌面</value></data>
   <data name="TitleBar_WindowTitle" xml:space="preserve"><value>DeskSphere — 发送到另一个桌面</value></data>
   <data name="TitleBar_AutomationName" xml:space="preserve"><value>发送到另一个桌面</value></data>
