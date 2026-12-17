@@ -11,6 +11,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using DeskSphere.Core;
 using DeskSphere.Core.Taskbar;
+using DeskSphere.App.Taskbar;
 
 namespace DeskSphere.App;
 
@@ -24,6 +25,9 @@ public partial class DesktopPreviewControl : UserControl
     public event EventHandler? TaskbarClicked;
 
     private string? _lastWallpaperPath;
+    private List<TrayButtonInfo>? _trayPreviewIcons;
+    private string _trayPreviewSignature = "";
+    private Func<IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon>>? _trayIconProvider;
 
     public DesktopPreviewControl()
     {
@@ -41,11 +45,15 @@ public partial class DesktopPreviewControl : UserControl
         string? wallpaperPath,
         IReadOnlyList<PreviewIconEntry> visibleIcons,
         TaskbarSettings taskbarSettings,
-        Func<string, ImageSource?> iconExtractor)
+        Func<string, ImageSource?> iconExtractor,
+        Func<IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon>>? trayIconProvider = null)
     {
+        _trayIconProvider = trayIconProvider;
         RenderWallpaper(wallpaperPath);
         RenderIcons(visibleIcons);
-        RenderTaskbar(taskbarSettings, iconExtractor);
+
+        double thickness = Math.Clamp(taskbarSettings.EffectiveHeightDip, 36, 104);
+        RenderTaskbar(taskbarSettings, iconExtractor, thickness);
     }
 
     private void RenderWallpaper(string? wallpaperPath)
@@ -226,7 +234,7 @@ public partial class DesktopPreviewControl : UserControl
         return panel;
     }
 
-    private void RenderTaskbar(TaskbarSettings settings, Func<string, ImageSource?> iconExtractor)
+    private void RenderTaskbar(TaskbarSettings settings, Func<string, ImageSource?> iconExtractor, double thickness)
     {
         PreviewTaskbarInner.Children.Clear();
 
@@ -263,7 +271,6 @@ public partial class DesktopPreviewControl : UserControl
         }
 
         bool isVertical = !TaskbarGeometry.IsHorizontal(settings.Position);
-        double thickness = Math.Clamp(settings.EffectiveHeightDip, 36, 104);
         double lengthPct = Math.Clamp(settings.LengthPercent, 25, 100) / 100.0;
         double screenSpan = isVertical ? ScreenCanvas.Height : ScreenCanvas.Width;
         double totalLength = Math.Max(240, screenSpan * lengthPct);
@@ -360,68 +367,40 @@ public partial class DesktopPreviewControl : UserControl
             }
         }
 
-        // Icônes de la barre
-        var iconsPanel = new StackPanel
-        {
-            Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = settings.Alignment == TaskbarAlignment.Center
-                ? HorizontalAlignment.Center
-                : (isVertical ? HorizontalAlignment.Center : HorizontalAlignment.Left),
-            Margin = new Thickness(10, 6, 10, 6),
-        };
+        // Icônes : mêmes jetons, ordre, taille et marges que la barre custom.
+        double iconSize = CustomTaskbarWindow.GetIconSize(settings);
+        var trayIcons = ResolveTrayPreviewIcons();
+        var trayPanel = BuildTrayPanel(trayIcons, isVertical);
+        var clock = BuildClock(settings, thickness, isVertical);
+        double contentWidth = isVertical ? thickness - 4 : resolvedLength - 16;
+        double contentHeight = isVertical ? resolvedLength - 16 : thickness - 4;
+        var iconsGroup = BuildIconsGroup(settings, iconSize, isVertical, contentWidth, contentHeight);
 
-        double iconSize = Math.Clamp(settings.ThicknessDip * 0.56, 20, 44);
-        double spacing = Math.Clamp(settings.IconSpacingDip, 2, 24);
-        Thickness itemMargin = isVertical ? new Thickness(0, spacing / 2, 0, spacing / 2) : new Thickness(spacing / 2, 0, spacing / 2, 0);
-
-        if (settings.ShowWindowsButton)
+        // Contenu : icônes | zone de notification | horloge (mêmes colonnes/rows que la barre réelle).
+        var contentGrid = new Grid();
+        if (isVertical)
         {
-            var winBtn = BuildSystemGlyphButton("\uE700", Brushes.DeepSkyBlue, iconSize);
-            winBtn.Margin = itemMargin;
-            iconsPanel.Children.Add(winBtn);
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(iconsGroup, 0);
+            Grid.SetRow(trayPanel, 1);
+            Grid.SetRow(clock, 2);
+            contentGrid.Margin = new Thickness(2, 8, 2, 8);
         }
-        if (settings.ShowStartButton)
+        else
         {
-            var dsBtn = BuildSystemGlyphButton("\uE80F", TryFindResource("DsAccent") as Brush ?? Brushes.MediumSlateBlue, iconSize);
-            dsBtn.Margin = itemMargin;
-            iconsPanel.Children.Add(dsBtn);
+            contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(iconsGroup, 0);
+            Grid.SetColumn(trayPanel, 1);
+            Grid.SetColumn(clock, 2);
+            contentGrid.Margin = new Thickness(8, 2, 8, 2);
         }
-        if (settings.ShowTaskViewButton)
-        {
-            var tvBtn = BuildSystemGlyphButton("\uE7C4", Brushes.LightGray, iconSize);
-            tvBtn.Margin = itemMargin;
-            iconsPanel.Children.Add(tvBtn);
-        }
-
-        foreach (var app in settings.PinnedApps)
-        {
-            var imgSource = iconExtractor(app.EffectiveTargetPath);
-            if (imgSource is not null)
-            {
-                iconsPanel.Children.Add(new Image
-                {
-                    Source = imgSource,
-                    Width = iconSize,
-                    Height = iconSize,
-                    Margin = itemMargin,
-                    Stretch = Stretch.Uniform,
-                    ToolTip = app.DisplayName,
-                });
-            }
-            else
-            {
-                iconsPanel.Children.Add(new Border
-                {
-                    Width = iconSize,
-                    Height = iconSize,
-                    CornerRadius = new CornerRadius(6),
-                    Background = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)),
-                    Margin = itemMargin,
-                    ToolTip = app.DisplayName,
-                });
-            }
-        }
+        contentGrid.Children.Add(iconsGroup);
+        contentGrid.Children.Add(trayPanel);
+        contentGrid.Children.Add(clock);
 
         var layoutGrid = new Grid();
         if (canvasShape)
@@ -429,22 +408,389 @@ public partial class DesktopPreviewControl : UserControl
             var shapeCanvas = BuildCanvasShapeBackground(settings, resolvedLength, thickness, baseColor, alpha, radius);
             layoutGrid.Children.Add(shapeCanvas);
         }
-        layoutGrid.Children.Add(iconsPanel);
-
-        // Horloge système à droite / en bas
-        var clock = new TextBlock
-        {
-            Text = DateTime.Now.ToString("HH:mm"),
-            Foreground = Brushes.White,
-            FontSize = 14,
-            FontWeight = FontWeights.Medium,
-            Margin = new Thickness(14, 8, 14, 8),
-            HorizontalAlignment = isVertical ? HorizontalAlignment.Center : HorizontalAlignment.Right,
-            VerticalAlignment = isVertical ? VerticalAlignment.Bottom : VerticalAlignment.Center,
-        };
-        layoutGrid.Children.Add(clock);
+        layoutGrid.Children.Add(contentGrid);
 
         PreviewTaskbarInner.Children.Add(layoutGrid);
+    }
+
+    private sealed record TaskbarItem(string Token, string Kind, int Index, int RunningOrder, Func<UIElement> Create);
+
+    private FrameworkElement BuildIconsGroup(TaskbarSettings settings, double iconSize, bool isVertical, double contentWidth, double contentHeight)
+    {
+        var windows = RunningWindowTracker.Refresh();
+        IntPtr foregroundHandle = RunningWindowTracker.GetForegroundWindowHandle();
+
+        var items = new List<TaskbarItem>();
+        int index = 0;
+        if (settings.ShowWindowsButton)
+        {
+            items.Add(new TaskbarItem("sys:windows", "sys", index++, 0,
+                () => CreateSystemButton(CustomTaskbarWindow.BuildWindowsLogo(iconSize), iconSize)));
+        }
+        if (settings.ShowTaskViewButton)
+        {
+            items.Add(new TaskbarItem("sys:taskview", "sys", index++, 0,
+                () => CreateSystemButton(CustomTaskbarWindow.BuildTaskViewIcon(iconSize), iconSize)));
+        }
+        var matchedHandles = new HashSet<long>();
+        foreach (var pin in settings.PinnedApps)
+        {
+            var matches = windows.Where(w => CustomTaskbarWindow.MatchesPinned(pin, w)).ToList();
+            foreach (var match in matches) matchedHandles.Add(match.Handle.ToInt64());
+            bool isForeground = matches.Any(m => m.Handle == foregroundHandle);
+            items.Add(new TaskbarItem(CustomTaskbarWindow.PinToken(pin), "pin", index++, 0,
+                () => CreateAppButton(pin.EffectiveTargetPath, pin.Path, pin.DisplayName, matches.Count, iconSize, isForeground)));
+        }
+
+        int runningOrder = 0;
+        foreach (var window in windows)
+        {
+            if (matchedHandles.Contains(window.Handle.ToInt64())) continue;
+            bool isForeground = window.Handle == foregroundHandle;
+            items.Add(new TaskbarItem(CustomTaskbarWindow.RunToken(window), "run", index++, runningOrder,
+                () => CreateAppButton(window.IconPath, null, window.Title, 1, iconSize, isForeground)));
+            runningOrder++;
+        }
+
+        // Même ordre que la barre réelle : jetons IconOrder, puis systèmes/épinglés,
+        // puis fenêtres (ordre d'apparition), avec séparateur avant la 1re fenêtre.
+        var orderIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < settings.IconOrder.Count; i++)
+        {
+            string token = settings.IconOrder[i];
+            if (!string.IsNullOrWhiteSpace(token) && !orderIndex.ContainsKey(token))
+                orderIndex[token] = i;
+        }
+
+        var sorted = items
+            .OrderBy(t => orderIndex.TryGetValue(t.Token, out int idx) ? idx : int.MaxValue)
+            .ThenBy(t => t.Kind == "run" ? 1 : 0)
+            .ThenBy(t => t.Kind == "run" ? t.RunningOrder : 0)
+            .ThenBy(t => t.Index)
+            .ToList();
+
+        // Alignement Custom : grille absolue (mêmes cellules que la barre réelle),
+        // pas de flux. Placements enregistrés snapés sur la grille, occupés = auto.
+        if (settings.Alignment == TaskbarAlignment.Custom)
+            return BuildCustomIconsGroup(sorted, settings, iconSize, isVertical, contentWidth, contentHeight);
+
+        var iconsPanel = new StackPanel
+        {
+            Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = isVertical
+                ? HorizontalAlignment.Center
+                : (settings.Alignment == TaskbarAlignment.Center ? HorizontalAlignment.Center : HorizontalAlignment.Left),
+        };
+
+        bool hasPin = sorted.Any(t => t.Kind == "pin");
+        bool separatorPlaced = false;
+        foreach (var item in sorted)
+        {
+            if (item.Kind == "run" && hasPin && !separatorPlaced)
+            {
+                iconsPanel.Children.Add(MakeTaskbarSeparator(isVertical));
+                separatorPlaced = true;
+            }
+            iconsPanel.Children.Add(item.Create());
+        }
+
+        var inner = new StackPanel
+        {
+            Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal,
+            VerticalAlignment = isVertical
+                ? (settings.Alignment == TaskbarAlignment.Center ? VerticalAlignment.Center : VerticalAlignment.Top)
+                : VerticalAlignment.Center,
+            HorizontalAlignment = isVertical
+                ? HorizontalAlignment.Center
+                : (settings.Alignment == TaskbarAlignment.Center ? HorizontalAlignment.Center : HorizontalAlignment.Left),
+        };
+        inner.Children.Add(iconsPanel);
+
+        return new ScrollViewer
+        {
+            Content = inner,
+            HorizontalScrollBarVisibility = isVertical ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = isVertical ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+    }
+
+    /// <summary>
+    /// Alignement Custom : grille absolue identique à la barre réelle
+    /// (cellule = icône + espacement, placement snapé, cellule occupée → auto).
+    /// </summary>
+    private static FrameworkElement BuildCustomIconsGroup(
+        List<TaskbarItem> sorted,
+        TaskbarSettings settings,
+        double iconSize,
+        bool isVertical,
+        double canvasWidth,
+        double canvasHeight)
+    {
+        var canvas = new Canvas
+        {
+            Width = canvasWidth,
+            Height = canvasHeight,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+
+        double cellSize = Math.Max(1, iconSize + settings.IconSpacingDip);
+        double canvasAlong = isVertical ? canvasHeight : canvasWidth;
+        int maxCells = Math.Max(1, (int)(canvasAlong / cellSize));
+        double centeredCross = Math.Max(0, (isVertical ? canvasWidth : canvasHeight - iconSize) / 2);
+        var occupied = new HashSet<int>();
+        int cellIndex = 0;
+
+        foreach (var item in sorted)
+        {
+            var button = (Button)item.Create();
+            button.Margin = new Thickness(0);
+            button.Tag = item.Token;
+
+            var placement = settings.IconPlacements?
+                .FirstOrDefault(p => string.Equals(p.Token, item.Token, StringComparison.OrdinalIgnoreCase));
+
+            double gridX = placement?.X ?? (cellIndex * cellSize);
+            bool valid = placement is not null;
+            if (valid)
+            {
+                int snapped = (int)Math.Round(gridX / cellSize);
+                snapped = Math.Clamp(snapped, 0, maxCells - 1);
+                gridX = snapped * cellSize;
+                if (occupied.Contains(snapped)) valid = false;
+            }
+
+            if (!valid)
+            {
+                int idx = cellIndex % maxCells;
+                int attempts = 0;
+                while (occupied.Contains(idx) && attempts < maxCells + sorted.Count)
+                {
+                    cellIndex++;
+                    idx = cellIndex % maxCells;
+                    attempts++;
+                }
+                gridX = idx * cellSize;
+                occupied.Add(idx);
+            }
+            else
+            {
+                occupied.Add((int)Math.Round(gridX / cellSize));
+            }
+
+            double along = Math.Max(0, gridX);
+            if (isVertical)
+            {
+                Canvas.SetTop(button, along);
+                Canvas.SetLeft(button, centeredCross);
+            }
+            else
+            {
+                Canvas.SetLeft(button, along);
+                Canvas.SetTop(button, centeredCross);
+            }
+            canvas.Children.Add(button);
+            cellIndex++;
+        }
+
+        return canvas;
+    }
+
+    private static Button CreateSystemButton(UIElement icon, double iconSize) => new()
+    {
+        Width = iconSize,
+        Height = iconSize,
+        Margin = new Thickness(2),
+        Background = new SolidColorBrush(Colors.Transparent),
+        BorderThickness = new Thickness(0),
+        Focusable = false,
+        Content = icon,
+    };
+
+    private static Button CreateAppButton(string? primaryPath, string? fallbackPath, string displayName, int runningCount, double iconSize, bool isForeground) => new()
+    {
+        Width = iconSize,
+        Height = iconSize,
+        Margin = new Thickness(2),
+        Background = new SolidColorBrush(Color.FromArgb(isForeground ? (byte)42 : (byte)0, 255, 255, 255)),
+        BorderThickness = new Thickness(0),
+        Focusable = false,
+        Content = CustomTaskbarWindow.BuildIconBlock(primaryPath, fallbackPath, displayName, runningCount, iconSize),
+        ToolTip = displayName,
+    };
+
+    private static Border MakeTaskbarSeparator(bool vertical) => new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+        Margin = new Thickness(6),
+        Width = vertical ? double.NaN : 1,
+        Height = vertical ? 1 : double.NaN,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+    };
+
+    private static TextBlock BuildClock(TaskbarSettings settings, double thickness, bool isVertical)
+    {
+        var now = DateTime.Now;
+        return new TextBlock
+        {
+            Text = isVertical ? $"{now:HH:mm}\n{now:dd/MM}" : $"{now:HH:mm}\n{now:d}",
+            Foreground = Brushes.White,
+            FontSize = 11.5,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            Margin = new Thickness(6, 0, 6, 0),
+        };
+    }
+
+    /// <summary>
+    /// Dessine la zone de notification à partir des icônes réellement affichées
+    /// par la barre custom (bitmaps identiques, batterie régénérée). Repli registre
+    /// si la barre n'a pas encore construit son panneau.
+    /// </summary>
+    private StackPanel BuildTrayPanel(IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon> trayIcons, bool isVertical)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0),
+        };
+
+        foreach (var trayIcon in trayIcons)
+        {
+            // Mêmes tailles que les boutons réels de la zone de notification
+            // (largeur physique / échelle, hauteur de barre) et marges de 1 DIP.
+            double w = trayIcon.Width > 0 ? trayIcon.Width : 24;
+            double h = trayIcon.Height > 0 ? trayIcon.Height : 24;
+
+            UIElement content;
+            if (trayIcon.IsBattery)
+            {
+                content = CustomTaskbarWindow.BuildBatteryIcon(SystemStatusService.GetBattery(), w, h);
+            }
+            else if (trayIcon.Icon is not null)
+            {
+                content = new Grid
+                {
+                    Width = w,
+                    Height = h,
+                    Children =
+                    {
+                        new Image
+                        {
+                            Source = trayIcon.Icon,
+                            Width = 24,
+                            Height = 24,
+                            Stretch = Stretch.Uniform,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            IsHitTestVisible = false,
+                        },
+                    },
+                };
+            }
+            else
+            {
+                content = new TextBlock
+                {
+                    Text = trayIcon.Glyph ?? "?",
+                    FontSize = 15,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false,
+                };
+            }
+
+            panel.Children.Add(new Border
+            {
+                Width = w,
+                Height = h,
+                Margin = new Thickness(1),
+                Background = Brushes.Transparent,
+                Child = content,
+            });
+        }
+
+        return panel;
+    }
+
+    /// <summary>
+    /// Icônes pour l'aperçu : priorité à la barre custom (vérité affichée), sinon
+    /// registre (snapshots PNG, sans UIA qui peut bloquer ~60 s si la barre native
+    /// est masquée). Cache par signature pour ne pas réénumérer à chaque rafraîchissement.
+    /// </summary>
+    private IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon> ResolveTrayPreviewIcons()
+    {
+        var provider = _trayIconProvider?.Invoke();
+        if (provider is { Count: > 0 }) return provider;
+
+        var result = new List<CustomTaskbarWindow.TrayPreviewIcon>();
+        foreach (var trayButton in GetTrayPreviewIcons())
+        {
+            var kind = CustomTaskbarWindow.ClassifyTrayButton(trayButton);
+            if (kind == CustomTaskbarWindow.TrayKind.Hidden) continue;
+            if (kind == CustomTaskbarWindow.TrayKind.Battery)
+            {
+                result.Add(new CustomTaskbarWindow.TrayPreviewIcon(null, true));
+            }
+            else
+            {
+                result.Add(new CustomTaskbarWindow.TrayPreviewIcon(
+                    DecodeIconSnapshot(trayButton.IconSnapshot),
+                    false,
+                    CustomTaskbarWindow.FallbackGlyph(trayButton)));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Icônes tray réellement promues, lues dans le registre (rapide, sans UIA :
+    /// l'énumération UIA peut bloquer ~60 s quand la barre native est masquée).
+    /// Cache par signature pour ne pas réénumérer à chaque rafraîchissement.
+    /// </summary>
+    private IReadOnlyList<TrayButtonInfo> GetTrayPreviewIcons()
+    {
+        var all = NativeTrayService.GetRegistryButtons();
+        var visible = all.Where(b => b.IsPromoted != 0).ToList();
+        string signature = string.Join("|", visible.Select(b => $"{b.ExecutablePath}|{b.Name}|{b.IsPromoted}"));
+
+        if (_trayPreviewIcons is null || !string.Equals(signature, _trayPreviewSignature, StringComparison.Ordinal))
+        {
+            _trayPreviewIcons = visible
+                .Where(b => !CustomTaskbarWindow.IsDeskSphereTrayIcon(b))
+                .ToList();
+            _trayPreviewSignature = signature;
+        }
+
+        return _trayPreviewIcons;
+    }
+
+    private static ImageSource? DecodeIconSnapshot(byte[]? snapshot)
+    {
+        if (snapshot is not { Length: > 0 }) return null;
+        try
+        {
+            using var ms = new MemoryStream(snapshot);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = ms;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static Border BuildSystemGlyphButton(string glyph, Brush color, double size = 26)

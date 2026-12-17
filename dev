@@ -105,8 +105,8 @@
     },
     {
       "Token": "run:C:\\Users\\evolu\\Documents\\Github-repo\\DeskSpherePro\\src\\DeskSphere.App\\bin\\Debug\\net8.0-windows10.0.19041.0\\DeskSphere.App.exe|DeskSphere",
-      "X": 386,
-      "Y": -1
+      "X": 100,
+      "Y": 0
     },
     {
       "Token": "run:C:\\Users\\evolu\\Documents\\Github-repo\\DeskSpherePro\\src\\DeskSphere.App\\bin\\Debug\\net8.0-windows10.0.19041.0\\DeskSphere.App.exe|Your Repositories - Google Chrome",
@@ -135,8 +135,8 @@
     },
     {
       "Token": "pin:C:\\Windows\\Explorer.EXE",
-      "X": 90,
-      "Y": 3
+      "X": 150,
+      "Y": 0
     },
     {
       "Token": "pin:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",

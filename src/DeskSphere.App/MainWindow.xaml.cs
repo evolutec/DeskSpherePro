@@ -1349,7 +1349,8 @@ public partial class MainWindow : Window
             }
         }
 
-        DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, _taskbarSettings, ExtractIconImage);
+        DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, _taskbarSettings, ExtractIconImage,
+            () => _taskbarHost.PrimaryWindow?.GetTrayPreviewIcons() ?? Array.Empty<CustomTaskbarWindow.TrayPreviewIcon>());
     }
 
     // --- Modales de configuration ---

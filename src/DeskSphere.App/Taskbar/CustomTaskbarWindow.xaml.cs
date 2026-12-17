@@ -49,7 +49,7 @@ public partial class CustomTaskbarWindow : Window
     private static readonly Brush FlyoutAccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x7F, 0xDB, 0xFF)));
     private static readonly Brush FlyoutMutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xA7, 0xB0, 0xBE)));
 
-    private enum TrayKind { Volume, Battery, Network, Hidden, QuickSettings, Other }
+    internal enum TrayKind { Volume, Battery, Network, Hidden, QuickSettings, Other }
 
     private sealed record IconDescriptor(string Token, string Kind, Func<Button> Factory, long StableOrder = long.MaxValue);
 
@@ -779,12 +779,15 @@ public partial class CustomTaskbarWindow : Window
         };
     }
 
-    private static string PinToken(PinnedTaskbarApp pin) =>
+    internal static string PinToken(PinnedTaskbarApp pin) =>
         "pin:" + RunningWindowTracker.NormalizePath(pin.Path);
 
-    private static string RunToken(RunningWindow window) =>
+    internal static string RunToken(RunningWindow window) =>
         "run:" + RunningWindowTracker.NormalizePath(string.IsNullOrWhiteSpace(window.IconPath) ? window.Title : window.IconPath) +
         "|" + window.Title;
+
+    internal static double GetIconSize(TaskbarSettings settings) =>
+        Math.Clamp(Math.Min(settings.ThicknessDip, settings.EffectiveHeightDip) - 12, 24, 110);
 
     private Button MakePinnedButton(PinnedTaskbarApp pin, List<RunningWindow> matches, IntPtr foreground)
     {
@@ -889,15 +892,21 @@ public partial class CustomTaskbarWindow : Window
     }
 
     private object MakeIconBlock(string? primaryPath, string? fallbackPath, string displayName, int runningCount)
+        => BuildIconBlock(primaryPath, fallbackPath, displayName, runningCount, _iconSize);
+
+    /// <summary>
+    /// Bloc icône + indicateur de fenêtres ouvertes, même rendu que la barre custom.
+    /// </summary>
+    internal static UIElement BuildIconBlock(string? primaryPath, string? fallbackPath, string displayName, int runningCount, double iconSize)
     {
         var source = ResolveTaskbarIconSource(primaryPath, fallbackPath);
-        double iconDip = Math.Max(14, _iconSize * 0.55);
+        double iconDip = Math.Max(14, iconSize * 0.55);
         UIElement iconElement = source is not null
             ? new Image { Source = source, Width = iconDip, Height = iconDip, Stretch = Stretch.Uniform }
             : new TextBlock
             {
                 Text = displayName.Length > 0 ? displayName[..1].ToUpperInvariant() : "?",
-                FontSize = Math.Max(12, _iconSize * 0.4),
+                FontSize = Math.Max(12, iconSize * 0.4),
                 Foreground = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1536,10 +1545,10 @@ public partial class CustomTaskbarWindow : Window
         return _monitorScale > 0 ? _monitorScale : 1.0;
     }
 
-    private bool MatchesPinned(PinnedTaskbarApp pin, RunningWindow window)
+    internal static bool MatchesPinned(PinnedTaskbarApp pin, RunningWindow window)
     {
         if (string.IsNullOrWhiteSpace(window.IconPath)) return false;
-        string target = ResolveEffectiveTarget(pin);
+        string target = ResolvePinTarget(pin);
         string normalizedTarget = RunningWindowTracker.NormalizePath(target);
         string normalizedWindow = RunningWindowTracker.NormalizePath(window.IconPath);
         if (string.Equals(normalizedTarget, normalizedWindow, StringComparison.OrdinalIgnoreCase)) return true;
@@ -1550,20 +1559,14 @@ public partial class CustomTaskbarWindow : Window
                string.Equals(targetFile, windowFile, StringComparison.OrdinalIgnoreCase);
     }
 
-    private string ResolveEffectiveTarget(PinnedTaskbarApp pin)
+    /// <summary>Cible effective d'un épinglage (résout les .lnk, sans cache de session).</summary>
+    internal static string ResolvePinTarget(PinnedTaskbarApp pin)
     {
         if (!string.IsNullOrWhiteSpace(pin.TargetPath)) return pin.TargetPath;
         if (string.Equals(System.IO.Path.GetExtension(pin.Path), ".lnk", StringComparison.OrdinalIgnoreCase))
         {
-            if (_resolvedTargets.TryGetValue(pin.Path, out string? cached)) return cached;
-            string resolved = pin.Path;
             if (ShortcutResolver.TryResolve(pin.Path, out string target, out _, out _) && target.Length > 0)
-            {
-                resolved = target;
-                pin.TargetPath = target;
-            }
-            _resolvedTargets[pin.Path] = resolved;
-            return resolved;
+                return target;
         }
         return pin.EffectiveTargetPath;
     }
@@ -1749,7 +1752,32 @@ public partial class CustomTaskbarWindow : Window
     /// <summary>Bouton Windows : ouvre le vrai menu Démarrer natif (appui sur la touche Win).</summary>
     private Button MakeWindowsButton()
     {
-        double logoDip = Math.Max(14, _iconSize * 0.5);
+        var button = new Button
+        {
+            Width = _iconSize,
+            Height = _iconSize,
+            Margin = new Thickness(2),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Content = BuildWindowsLogo(_iconSize),
+            ToolTip = Loc.Get("Taskbar_WindowsTooltip"),
+        };
+        button.Click += (_, _) =>
+        {
+            if (ConsumeIconClickSuppression()) return;
+            try { SystemInput.OpenStartMenu(); }
+            catch (Exception ex) { FileLog.Write("taskbar", $"Menu Démarrer échoué : {ex.Message}"); }
+        };
+        return button;
+    }
+
+    /// <summary>Logo Windows 4 panneaux identique à celui de la barre custom.</summary>
+    internal static UIElement BuildWindowsLogo(double iconSize)
+    {
+        double logoDip = Math.Max(14, iconSize * 0.5);
         var logo = new Grid { Width = logoDip, Height = logoDip };
         var brush = Freeze(new SolidColorBrush(Color.FromRgb(0xF0, 0xF3, 0xFA)));
         for (int row = 0; row < 2; row++)
@@ -1768,27 +1796,7 @@ public partial class CustomTaskbarWindow : Window
                 logo.Children.Add(pane);
             }
         }
-
-        var button = new Button
-        {
-            Width = _iconSize,
-            Height = _iconSize,
-            Margin = new Thickness(2),
-            Background = TransparentBrush,
-            BorderThickness = new Thickness(0),
-            Focusable = false,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Content = logo,
-            ToolTip = Loc.Get("Taskbar_WindowsTooltip"),
-        };
-        button.Click += (_, _) =>
-        {
-            if (ConsumeIconClickSuppression()) return;
-            try { SystemInput.OpenStartMenu(); }
-            catch (Exception ex) { FileLog.Write("taskbar", $"Menu Démarrer échoué : {ex.Message}"); }
-        };
-        return button;
+        return logo;
     }
 
     private Button MakeStartButton()
@@ -1851,9 +1859,10 @@ public partial class CustomTaskbarWindow : Window
         return button;
     }
 
-    private Button MakeTaskViewButton()
+    /// <summary>Icône Affichage des tâches (deux fenêtres chevauchantes) identique à la barre custom.</summary>
+    internal static UIElement BuildTaskViewIcon(double iconSize)
     {
-        double tvDip = Math.Max(16, _iconSize * 0.55);
+        double tvDip = Math.Max(16, iconSize * 0.55);
         var icon = new Grid { Width = tvDip, Height = tvDip };
         var back = new Border
         {
@@ -1879,7 +1888,11 @@ public partial class CustomTaskbarWindow : Window
         };
         icon.Children.Add(back);
         icon.Children.Add(front);
+        return icon;
+    }
 
+    private Button MakeTaskViewButton()
+    {
         var button = new Button
         {
             Width = _iconSize,
@@ -1890,7 +1903,7 @@ public partial class CustomTaskbarWindow : Window
             Focusable = false,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Content = icon,
+            Content = BuildTaskViewIcon(_iconSize),
             ToolTip = Loc.Get("Taskbar_TaskViewTooltip"),
         };
         button.Click += (_, _) =>
@@ -2090,10 +2103,12 @@ public partial class CustomTaskbarWindow : Window
             }
 
             // Icône batterie dédiée : jauge de niveau + indicateur de charge, à fond transparent.
+            // Le glyphe est rendu dans un Canvas de la taille exacte du bouton (jamais
+            // plus large que lui) pour éviter un rognage côté zone de notification.
             var captured = trayButton;
             var kind = ClassifyTrayButton(captured);
             button.Content = kind == TrayKind.Battery
-                ? BuildBatteryIcon(SystemStatusService.GetBattery(), Math.Max(24, crossSize))
+                ? BuildBatteryIcon(SystemStatusService.GetBattery(), button.Width, button.Height)
                 : icon is not null
                     ? new Image { Source = icon, Width = 24, Height = 24, Stretch = Stretch.Uniform }
                     : new TextBlock
@@ -2144,6 +2159,38 @@ public partial class CustomTaskbarWindow : Window
             var pending = pendingCapture;
             Dispatcher.BeginInvoke(new Action(() => CaptureTrayIconsAsync(pending)), DispatcherPriority.Loaded);
         }
+    }
+
+    /// <summary>
+    /// Icônes réellement affichées dans la zone de notification de la barre custom,
+    /// pour l'aperçu bureau (mêmes bitmaps / batterie, pas de double énumération UIA).
+    /// </summary>
+    public sealed record TrayPreviewIcon(ImageSource? Icon, bool IsBattery, string? Glyph = null, double Width = 24, double Height = 24);
+
+    internal IReadOnlyList<TrayPreviewIcon> GetTrayPreviewIcons()
+    {
+        var result = new List<TrayPreviewIcon>();
+        if (_trayPanel is null) return result;
+
+        foreach (var child in _trayPanel.Children.OfType<Button>())
+        {
+            double w = child.Width > 0 ? child.Width : 24;
+            double h = child.Height > 0 ? child.Height : 24;
+            switch (child.Content)
+            {
+                case Image img when img.Source is not null:
+                    result.Add(new TrayPreviewIcon(img.Source, false, null, w, h));
+                    break;
+                case Canvas:
+                    result.Add(new TrayPreviewIcon(null, true, null, w, h));
+                    break;
+                case TextBlock tb:
+                    result.Add(new TrayPreviewIcon(null, false, tb.Text, w, h));
+                    break;
+            }
+        }
+
+        return result;
     }
 
     private static string TrayIconCacheKey(TrayButtonInfo button)
@@ -2230,7 +2277,7 @@ public partial class CustomTaskbarWindow : Window
         return Freeze(new SolidColorBrush(Color.FromArgb(255, color.R, color.G, color.B)));
     }
 
-    private static TrayKind ClassifyTrayButton(TrayButtonInfo button)
+    internal static TrayKind ClassifyTrayButton(TrayButtonInfo button)
     {
         string name = StripDiacritics(button.Name ?? "").ToLowerInvariant();
         string cls = button.ClassName ?? "";
@@ -2321,19 +2368,39 @@ public partial class CustomTaskbarWindow : Window
     }
 
     /// <summary>
-    /// Icône batterie vectorielle (paths style SVG) : corps arrondi + connecteur,
-    /// jauge de niveau remplie (rouge <20 %, jaune <45 %, vert au-delà),
-    /// flash de charge quand branché. Fond transparent.
+    /// Icône batterie vectorielle adaptée à la taille du bouton tray : le glyphe
+    /// (carré) est centré dans un Canvas de la taille exacte du bouton, donc jamais
+    /// rogné par le bouton ou par la zone de notification.
     /// </summary>
-    private static UIElement BuildBatteryIcon(BatterySnapshot? battery, double size)
+    internal static UIElement BuildBatteryIcon(BatterySnapshot? battery, double width, double height)
     {
         var root = new Canvas
+        {
+            Width = width,
+            Height = height,
+            IsHitTestVisible = false,
+        };
+
+        double size = Math.Max(1, Math.Min(width, height));
+        double offsetX = (width - size) / 2;
+        double offsetY = (height - size) / 2;
+        var box = new Canvas
         {
             Width = size,
             Height = size,
             IsHitTestVisible = false,
         };
 
+        RenderBatteryGlyph(box, battery, size);
+
+        Canvas.SetLeft(box, offsetX);
+        Canvas.SetTop(box, offsetY);
+        root.Children.Add(box);
+        return root;
+    }
+
+    private static void RenderBatteryGlyph(Canvas root, BatterySnapshot? battery, double size)
+    {
         bool hasBattery = battery is { HasBattery: true };
         int percent = battery is { HasBattery: true } ? battery.Percent : 0;
         bool charging = battery is { HasBattery: true, IsCharging: true };
@@ -2394,11 +2461,9 @@ public partial class CustomTaskbarWindow : Window
             Canvas.SetTop(flash, 3);
             root.Children.Add(flash);
         }
-
-        return root;
     }
 
-    private static string FallbackGlyph(TrayButtonInfo button)
+    internal static string FallbackGlyph(TrayButtonInfo button)
     {
         string cls = button.ClassName;
         string name = button.Name;
@@ -2678,7 +2743,7 @@ public partial class CustomTaskbarWindow : Window
         ActivateAppByExecutablePath(exePath);
     }
 
-    private static bool IsDeskSphereTrayIcon(TrayButtonInfo button)
+    internal static bool IsDeskSphereTrayIcon(TrayButtonInfo button)
     {
         if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
         {

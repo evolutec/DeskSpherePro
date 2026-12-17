@@ -120,6 +120,8 @@ public sealed class TaskbarHost : IDisposable
         }
     }
 
+    public CustomTaskbarWindow? PrimaryWindow => _entries.FirstOrDefault(e => e.IsPrimary)?.Window;
+
     public void Apply(TaskbarSettings settings)
     {
         if (_disposed) return;
