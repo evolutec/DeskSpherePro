@@ -1,0 +1,163 @@
+{
+  "Enabled": true,
+  "AutoHide": false,
+  "NativeTaskbar": "Hidden",
+  "PinnedApps": [
+    {
+      "Path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "TargetPath": null,
+      "DisplayName": "chrome",
+      "EffectiveTargetPath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    },
+    {
+      "Path": "C:\\Windows\\Explorer.EXE",
+      "TargetPath": null,
+      "DisplayName": "Explorer",
+      "EffectiveTargetPath": "C:\\Windows\\Explorer.EXE"
+    },
+    {
+      "Path": "C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+      "TargetPath": null,
+      "DisplayName": "Code",
+      "EffectiveTargetPath": "C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
+    }
+  ],
+  "Alignment": "Custom",
+  "ShowWindowsButton": true,
+  "ShowStartButton": false,
+  "IconOrder": [
+    "sys:taskview",
+    "sys:windows",
+    "pin:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "pin:C:\\Windows\\Explorer.EXE",
+    "pin:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"
+  ],
+  "IconPlacements": [
+    {
+      "Token": "run:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe|DeskSpherePro - Visual Studio Code [Administrator]",
+      "X": 126,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe|Your Repositories - Google Chrome",
+      "X": 617.3333333333331,
+      "Y": 3
+    },
+    {
+      "Token": "sys:desksphere",
+      "X": 1116.8466666666666,
+      "Y": 0.9999999999999964
+    },
+    {
+      "Token": "run:C:\\Program Files\\Piriform\\CCleaner 7\\CCleaner.exe|CCleaner",
+      "X": 452,
+      "Y": 2
+    },
+    {
+      "Token": "sys:windows",
+      "X": 0,
+      "Y": 1.3333333333333428
+    },
+    {
+      "Token": "sys:taskview",
+      "X": 48,
+      "Y": 3.3333333333333357
+    },
+    {
+      "Token": "run:C:\\Windows\\Explorer.EXE|JEUX (D:) : Explorateur de fichiers",
+      "X": 119.33333333333331,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Windows\\explorer.exe|Documents : Explorateur de fichiers",
+      "X": 198,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Users\\evolu\\AppData\\Local\\MiPhoneManager\\main\\MiPhoneHelper.exe|MiPhoneHelper",
+      "X": 670,
+      "Y": -3
+    },
+    {
+      "Token": "run:C:\\Windows\\system32\\dwm.exe|DWM Notification Window",
+      "X": 952,
+      "Y": 1.6666666666666643
+    },
+    {
+      "Token": "run:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe|Adhesion - alexandre.lecoeur86@gmail.com - Gmail - Google Chrome",
+      "X": 778.6666666666667,
+      "Y": -0.6666666666666679
+    },
+    {
+      "Token": "run:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe|1797405800752-image.png - DeskSpherePro - Visual Studio Code [Administrator]",
+      "X": 610.0000000000001,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Program Files\\WindowsApps\\OpenAI.ChatGPT-Desktop_1.2026.190.0_x64__2p2nqsd0c76g0\\app\\ChatGPT Classic.exe|ChatGPT Classic",
+      "X": 672.0000000000001,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Users\\evolu\\Documents\\Github-repo\\DeskSpherePro\\src\\DeskSphere.App\\bin\\Debug\\net8.0-windows10.0.19041.0\\DeskSphere.App.exe|1797405800752-image.png - DeskSpherePro - Visual Studio Code [Administrator]",
+      "X": 804.6666666666666,
+      "Y": -3
+    },
+    {
+      "Token": "run:C:\\Users\\evolu\\Documents\\Github-repo\\DeskSpherePro\\src\\DeskSphere.App\\bin\\Debug\\net8.0-windows10.0.19041.0\\DeskSphere.App.exe|DeskSphere",
+      "X": 386,
+      "Y": -1
+    },
+    {
+      "Token": "run:C:\\Users\\evolu\\Documents\\Github-repo\\DeskSpherePro\\src\\DeskSphere.App\\bin\\Debug\\net8.0-windows10.0.19041.0\\DeskSphere.App.exe|Your Repositories - Google Chrome",
+      "X": 204.66666666666669,
+      "Y": -2
+    },
+    {
+      "Token": "run:C:\\Windows\\System32\\Taskmgr.exe|Gestionnaire des t\u00E2ches",
+      "X": 737.3333333333334,
+      "Y": -0.6666666666666643
+    },
+    {
+      "Token": "run:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe|Prime Video: Saison 3 - Google Chrome",
+      "X": 255.99999999999994,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe|Mods - Windhawk - Google Chrome",
+      "X": 240,
+      "Y": 3.0000000000000036
+    },
+    {
+      "Token": "run:C:\\Windows\\Explorer.EXE|Accueil : Explorateur de fichiers",
+      "X": 256,
+      "Y": -3
+    },
+    {
+      "Token": "pin:C:\\Windows\\Explorer.EXE",
+      "X": 90,
+      "Y": 3
+    },
+    {
+      "Token": "pin:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+      "X": 225,
+      "Y": 3
+    },
+    {
+      "Token": "pin:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "X": 540,
+      "Y": 0.6666666666666679
+    }
+  ],
+  "ShowTaskViewButton": true,
+  "ShowOnAllMonitors": true,
+  "Position": "Bottom",
+  "Shape": "Dock3",
+  "OpacityPercent": 70,
+  "ColorHex": "#166534",
+  "ThicknessDip": 56,
+  "HeightDip": 56,
+  "LengthPercent": 100,
+  "IconSpacingDip": 6,
+  "ProfileSlug": "dev"
+}

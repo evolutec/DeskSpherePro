@@ -29,7 +29,7 @@
                             IsHitTestVisible="False" />
                 </Grid>
 
-                <!-- 2. Icônes du bureau (fond null pour laisser passer les clics vers le fond d'écran) -->
+                <!-- 2. Icônes du bureau (cliquable via les tuiles ; le fond reste cliquable pour ouvrir le fond d'écran) -->
                 <Canvas x:Name="IconsLayer"
                         Background="{x:Null}" />
 

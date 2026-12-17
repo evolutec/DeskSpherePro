@@ -1,0 +1,69 @@
+{
+  "Enabled": true,
+  "AutoHide": false,
+  "NativeTaskbar": "Hidden",
+  "PinnedApps": [],
+  "Alignment": "Custom",
+  "ShowWindowsButton": true,
+  "ShowStartButton": true,
+  "IconOrder": [
+    "run:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe|Your Repositories - Google Chrome",
+    "sys:taskview",
+    "sys:windows",
+    "sys:desksphere",
+    "run:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe|DeskSpherePro - Visual Studio Code [Administrator]"
+  ],
+  "IconPlacements": [
+    {
+      "Token": "run:C:\\Users\\evolu\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe|DeskSpherePro - Visual Studio Code [Administrator]",
+      "X": 486.6666666666666,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe|Your Repositories - Google Chrome",
+      "X": 547.3333333333331,
+      "Y": 3
+    },
+    {
+      "Token": "sys:desksphere",
+      "X": 735.3333333333335,
+      "Y": -3
+    },
+    {
+      "Token": "run:C:\\Program Files\\Piriform\\CCleaner 7\\CCleaner.exe|CCleaner",
+      "X": 452,
+      "Y": 2
+    },
+    {
+      "Token": "sys:windows",
+      "X": 0,
+      "Y": 0
+    },
+    {
+      "Token": "sys:taskview",
+      "X": 52,
+      "Y": 0
+    },
+    {
+      "Token": "run:C:\\Windows\\Explorer.EXE|JEUX (D:) : Explorateur de fichiers",
+      "X": 119.33333333333331,
+      "Y": 3
+    },
+    {
+      "Token": "run:C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe|Adhesion - alexandre.lecoeur86@gmail.com - Gmail - Google Chrome",
+      "X": 356.6666666666667,
+      "Y": -2
+    }
+  ],
+  "ShowTaskViewButton": true,
+  "ShowOnAllMonitors": true,
+  "Position": "Bottom",
+  "Shape": "Pill",
+  "OpacityPercent": 85,
+  "ColorHex": "#232733",
+  "ThicknessDip": 56,
+  "HeightDip": 56,
+  "LengthPercent": 50,
+  "IconSpacingDip": 8,
+  "ProfileSlug": "perso"
+}

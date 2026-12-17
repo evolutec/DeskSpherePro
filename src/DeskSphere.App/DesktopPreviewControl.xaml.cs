@@ -14,13 +14,6 @@ using DeskSphere.Core.Taskbar;
 
 namespace DeskSphere.App;
 
-public enum PreviewSection
-{
-    Wallpaper,
-    Icons,
-    Taskbar,
-}
-
 /// <summary>
 /// Aperçu fidèle et interactif du bureau sélectionné (fond d'écran, icônes visibles, barre des tâches).
 /// </summary>
@@ -30,7 +23,6 @@ public partial class DesktopPreviewControl : UserControl
     public event EventHandler? IconsClicked;
     public event EventHandler? TaskbarClicked;
 
-    private PreviewSection _activeSection = PreviewSection.Wallpaper;
     private string? _lastWallpaperPath;
 
     public DesktopPreviewControl()
@@ -45,14 +37,6 @@ public partial class DesktopPreviewControl : UserControl
         }
     }
 
-    public void SetActiveSection(PreviewSection section)
-    {
-        _activeSection = section;
-        WallpaperSelectionRing.Visibility = section == PreviewSection.Wallpaper ? Visibility.Visible : Visibility.Collapsed;
-        IconsSelectionRing.Visibility = section == PreviewSection.Icons ? Visibility.Visible : Visibility.Collapsed;
-        UpdateTaskbarHighlight();
-    }
-
     public void Render(
         string? wallpaperPath,
         IReadOnlyList<PreviewIconEntry> visibleIcons,
@@ -62,7 +46,6 @@ public partial class DesktopPreviewControl : UserControl
         RenderWallpaper(wallpaperPath);
         RenderIcons(visibleIcons);
         RenderTaskbar(taskbarSettings, iconExtractor);
-        SetActiveSection(_activeSection);
     }
 
     private void RenderWallpaper(string? wallpaperPath)
@@ -188,6 +171,7 @@ public partial class DesktopPreviewControl : UserControl
             Margin = new Thickness(4),
             HorizontalAlignment = HorizontalAlignment.Center,
             Cursor = Cursors.Hand,
+            Background = Brushes.Transparent,
         };
 
         if (entry.Icon is not null)
@@ -455,27 +439,6 @@ public partial class DesktopPreviewControl : UserControl
         layoutGrid.Children.Add(clock);
 
         PreviewTaskbarInner.Children.Add(layoutGrid);
-        UpdateTaskbarHighlight();
-    }
-
-    private void UpdateTaskbarHighlight()
-    {
-        // Sauvegarder l'effet courant (ombre pour Dock/Pill)
-        var currentEffect = PreviewTaskbarBorder.Effect;
-
-        if (_activeSection == PreviewSection.Taskbar)
-        {
-            PreviewTaskbarBorder.BorderBrush = TryFindResource("DsAccent") as Brush ?? Brushes.CornflowerBlue;
-            PreviewTaskbarBorder.BorderThickness = new Thickness(3);
-        }
-        else
-        {
-            PreviewTaskbarBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
-            PreviewTaskbarBorder.BorderThickness = new Thickness(1);
-        }
-
-        // Restaurer l'effet (ombre pour Dock/Pill)
-        PreviewTaskbarBorder.Effect = currentEffect;
     }
 
     private static Border BuildSystemGlyphButton(string glyph, Brush color, double size = 26)

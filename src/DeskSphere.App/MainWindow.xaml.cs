@@ -43,7 +43,6 @@ public partial class MainWindow : Window
     private string? _activeTaskbarSlug;
     /// <summary>True une fois les réglages actifs réellement chargés (évite de cloner les défauts au démarrage).</summary>
     private bool _activeTaskbarLoaded;
-    private bool _initializingTaskbarSettings;
     private static readonly int[] TaskbarOpacityChoices = { 50, 70, 85, 100 };
     // Épaisseurs proposées (DIP) : Fine / Normale / Épaisse — ordre = ComboBox XAML.
     private static readonly double[] TaskbarThicknessChoices = { 36, 44, 56, 72, 88, 104 };
@@ -75,8 +74,6 @@ public partial class MainWindow : Window
     private bool _catalogLoadQueued;
     private bool _contCaptureAutoWarned;
     private bool _contCaptureIncompleteWarned;
-    private bool _updatingIconVisibility;
-    private readonly System.Collections.Generic.List<IconCatalogViewModel> _iconVMs = new();
     private readonly System.Collections.Generic.Dictionary<string, System.Windows.Media.ImageSource?> _iconImageCache =
         new(StringComparer.OrdinalIgnoreCase);
     private Guid? _lastSeenVdId;
@@ -90,11 +87,6 @@ public partial class MainWindow : Window
     private bool _isSettingsOpen;
     private bool _isStateOpen;
     private bool _isProfileOpen;
-    // Contrôles des onglets supprimés (État / Paramètres) — conservés pour que les
-    // panneaux slide-over puissent appeler les méthodes publiques de MainWindow.
-    private TextBlock? StateInfo;
-    private ListBox? FeaturesList;
-    private TextBox? LogBox;
     public ObservableCollection<WallpaperItem> AvailableWallpapers { get; } = new();
 
     // DwmSetWindowAttribute pour colorer la barre de titre (Windows 10 2004+ / 11)
@@ -159,31 +151,9 @@ public partial class MainWindow : Window
             CloseProfilePanel();
         };
 
-        DesktopPreview.WallpaperClicked += (_, _) => SwitchCustomizationSection(PreviewSection.Wallpaper);
-        DesktopPreview.IconsClicked += (_, _) => SwitchCustomizationSection(PreviewSection.Icons);
-        DesktopPreview.TaskbarClicked += (_, _) => SwitchCustomizationSection(PreviewSection.Taskbar);
-
-        // Gère le scroll de la souris dans l'onglet Icônes : route les événements
-        // molette du ListBox vers le ScrollViewer parent, afin que le scroll fonctionne
-        // partout dans l'onglet, pas seulement au bord des cartes.
-        if (IconCatalogList != null)
-        {
-            IconCatalogList.PreviewMouseWheel += (s, e) =>
-            {
-                if (IconsMenuPanel == null) return;
-                e.Handled = true;
-                // e.Delta vaut ±120 par cran de molette ; on scrolle d'autant de lignes
-                // que le paramètre système (typiquement 3 lignes/cran), comme le scroll natif.
-                int notches = e.Delta / 120;
-                if (notches == 0) notches = e.Delta > 0 ? 1 : -1;
-                int steps = Math.Abs(notches) * Math.Max(1, System.Windows.SystemParameters.WheelScrollLines);
-                for (int i = 0; i < steps; i++)
-                {
-                    if (notches > 0) IconsMenuPanel.LineUp();
-                    else IconsMenuPanel.LineDown();
-                }
-            };
-        }
+        DesktopPreview.WallpaperClicked += (_, _) => OpenWallpaperSettingsDialog();
+        DesktopPreview.IconsClicked += (_, _) => OpenIconsSettingsDialog();
+        DesktopPreview.TaskbarClicked += (_, _) => OpenTaskbarSettingsDialog();
 
         // Colore la barre de titre avec l'accent actuel
         ApplyWindowCaptionColor();
@@ -210,7 +180,6 @@ public partial class MainWindow : Window
         _folders = di?.GetService<DesktopFolderService>() ?? new DesktopFolderService();
         _runner = di?.GetService<AutomationRunner>() ?? new AutomationRunner(_store);
         LoadAvailableWallpapers();
-        WallpaperCatalog.ItemsSource = AvailableWallpapers;
         var appHandle = new WindowInteropHelper(this).EnsureHandle();
         _orchestrator = new SwitchOrchestrator(_store, _virtualDesktops, _runner, appHandle);
         _runner.Orchestrator = _orchestrator;
@@ -252,7 +221,6 @@ public partial class MainWindow : Window
             var hwnd = new WindowInteropHelper(this).EnsureHandle();
             RunningWindowTracker.ActivateOrMinimize(hwnd);
         }, () => Dispatcher.BeginInvoke(new Action(PersistActiveTaskbarSettings)), _virtualDesktops);
-        InitTaskbarSettingsUi();
         _taskbarHost.Apply(_activeTaskbarSettings);
         Closed += (_, _) => _taskbarHost.Dispose();
 
@@ -423,18 +391,18 @@ public partial class MainWindow : Window
         _selected = ProfilesList.SelectedItem as DesktopProfile;
         if (_selected is null)
         {
-            WallpaperPathBox.Text = "";
             RefreshWallpaperBadge();
-            SyncEditedTaskbarProfile();
             RefreshDesktopPreview();
             return;
         }
-        WallpaperPathBox.Text = _selected.WallpaperPath ?? "";
         _loadedVdGuid = _selected?.VirtualDesktopGuid;
         QueueCatalogLoad();
         RefreshWallpaperBadge();
-        // L'onglet barre édite le profil sélectionné : charger SON fichier.
-        SyncEditedTaskbarProfile();
+        // Charger les réglages de barre du profil sélectionné pour l'aperçu
+        // (chaque profil a sa propre barre, éventuellement en position latérale).
+        _taskbarSettings = string.Equals(_selected.Slug, _activeTaskbarSlug, StringComparison.Ordinal)
+            ? _activeTaskbarSettings
+            : LoadTaskbarSettingsForProfile(_selected.Slug);
         RefreshDesktopPreview();
     }
 
@@ -743,7 +711,7 @@ public partial class MainWindow : Window
         }
 
         _selected.Name = newName;
-        _selected.WallpaperPath = string.IsNullOrWhiteSpace(WallpaperPathBox.Text) ? null : WallpaperPathBox.Text.Trim();
+        // WallpaperPath is now set via the WallpaperSettingsDialog modal
         _selected.SettingsJson = "{}"; // la redirection du dossier Bureau par profil est abandonnée (voir orchestrateur)
 
         // Anti-écrasement du lien VD : si le GUID n'a pas été touché sur cet objet depuis
@@ -846,22 +814,9 @@ public partial class MainWindow : Window
         if (!saved) return;
         bool ok = _orchestrator.SwitchTo(_selected);
         FileLog.Write("switch", $"SwitchTo « {_selected.Name} » : {(ok ? "OK" : "ÉCHEC")}");
-        // Barre du profil devenu actif : appliquer immédiatement (le polling 200 ms
-        // suit aussi, pour les bascules hors de cette fenêtre).
-        if (ok) SyncTaskbarProfile();
         LoadIconCatalog();
         SetStatus(ok ? Loc.Format("Status_ProfileAppliedFormat", _selected.Name) : Loc.Format("Status_ProfileApplyFailedFormat", _selected.Name));
         RefreshState();
-    }
-
-    private void BrowseWallpaper_Click(object sender, RoutedEventArgs e)
-    {
-        var dlg = new Microsoft.Win32.OpenFileDialog
-        {
-            Filter = Loc.Get("Dialog_ImageFilter"),
-            Title = Loc.Get("Dialog_ChooseWallpaper"),
-        };
-        if (dlg.ShowDialog() == true) WallpaperPathBox.Text = dlg.FileName;
     }
 
     // ---------- Icônes ----------
@@ -1194,8 +1149,6 @@ public partial class MainWindow : Window
     {
         try
         {
-            // La barre suit le profil actif (avant les retours précoces VD).
-            SyncTaskbarProfile();
             if (!_virtualDesktops.TryGetCurrentDesktopId(out Guid current)) return false;
             if (!force && _lastSeenVdId == current) return false;
             _lastSeenVdId = current;
@@ -1213,7 +1166,26 @@ public partial class MainWindow : Window
                     mode = Loc.Get("VdSync_ModePosition");
                 }
             }
-            if (profile is null) return false; // bureau non lié/non positionné : on ne combat pas l'utilisateur
+            if (profile is null)
+            {
+                // Aucun profil lié à ce bureau virtuel : restaurer le fond d'origine
+                // et réinitialiser la taskbar aux réglages globaux, sinon un profil
+                // (ex. "dev") resterait appliqué sur les autres bureaux virtuels.
+                var original = _store.GetMeta("wallpaper.beforeFirstSwitch");
+                if (!string.IsNullOrWhiteSpace(original) && File.Exists(original))
+                {
+                    var currentWallpaper = WallpaperService.TryGetCurrent("");
+                    if (!string.Equals(currentWallpaper, original, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { WallpaperService.SetForAllMonitors(original); }
+                        catch (Exception ex) { FileLog.Write("vdsync", $"Restauration fond d'origine échouée : {ex.Message}"); }
+                    }
+                }
+                // Réinitialiser la taskbar aux réglages globaux (pas de profil lié).
+                SyncTaskbarProfile(null);
+                _store.SetMeta("activeProfileId", null);
+                return false;
+            }
             string? previousActiveId = ActiveProfileId();
             if (previousActiveId == profile.Id) return false;
 
@@ -1222,11 +1194,12 @@ public partial class MainWindow : Window
             if (ok)
             {
                 if (_selected is not null && _selected.Id == previousActiveId &&
-                    (!_isProfileOpen || ProfileOverlay.ProfileName.Trim() == _selected.Name) &&
-                    (WallpaperPathBox.Text.Trim() == (_selected.WallpaperPath ?? "")))
+                    (!_isProfileOpen || ProfileOverlay.ProfileName.Trim() == _selected.Name))
                     SelectProfileBySlug(profile.Slug);
                 else
                     LoadIconCatalog();
+                // Appliquer la taskbar du profil devenu actif sur ce bureau virtuel.
+                SyncTaskbarProfile(profile.Slug);
                 SetStatus(Loc.Format("Status_ProfileSyncedFormat", profile.Name, mode));
             }
             else
@@ -1250,28 +1223,7 @@ public partial class MainWindow : Window
     /// <summary>Fallback par position actif sauf désactivation explicite en base (META « vdSync.positionalFallback » = « 0 »).</summary>
     private bool PositionalSyncEnabled() => _store.GetMeta("vdSync.positionalFallback") != "0";
 
-    private void SelectWallpaperSection_Click(object sender, RoutedEventArgs e) =>
-        SwitchCustomizationSection(PreviewSection.Wallpaper);
-
-    private void SelectIconsSection_Click(object sender, RoutedEventArgs e) =>
-        SwitchCustomizationSection(PreviewSection.Icons);
-
-    private void SelectTaskbarSection_Click(object sender, RoutedEventArgs e) =>
-        SwitchCustomizationSection(PreviewSection.Taskbar);
-
-    private void SwitchCustomizationSection(PreviewSection section)
-    {
-        WallpaperMenuPanel.Visibility = section == PreviewSection.Wallpaper ? Visibility.Visible : Visibility.Collapsed;
-        IconsMenuPanel.Visibility = section == PreviewSection.Icons ? Visibility.Visible : Visibility.Collapsed;
-        TaskbarMenuPanel.Visibility = section == PreviewSection.Taskbar ? Visibility.Visible : Visibility.Collapsed;
-
-        DesktopPreview.SetActiveSection(section);
-
-        if (section == PreviewSection.Icons && _iconVMs.Count == 0 && _selected is not null)
-            LoadIconCatalog();
-    }
-
-    private void RefreshDesktopPreview()
+    internal void RefreshDesktopPreview()
     {
         if (DesktopPreview is null) return;
 
@@ -1289,15 +1241,30 @@ public partial class MainWindow : Window
                     layoutMap[item.ItemName] = (item.PosX, item.PosY);
             }
 
-            foreach (var vm in _iconVMs)
+            // Get visible icons from store (icon catalog moved to modal dialog)
+            var visibility = _store.GetIconVisibilityMap(_selected.Id);
+            foreach (var item in _store.ListCatalogItems())
             {
-                if (!vm.Visible) continue;
-                bool hasPos = layoutMap.TryGetValue(vm.DisplayName, out var pos) ||
-                              layoutMap.TryGetValue(vm.FullDisplayName, out pos) ||
-                              layoutMap.TryGetValue(vm.ItemKey, out pos);
+                bool visible = item.Kind == DesktopItemKind.Public
+                    || !visibility.TryGetValue(item.ItemKey, out bool v) || v;
+                if (!visible) continue;
+
+                // Try to get icon from cache or extract from file
+                string? iconPath = ResolveItemPath(item, new List<string?>
+                {
+                    _folders.GetCurrentDesktopFolder(),
+                    _iconVisibility.StashDirForSlug(_selected.Slug),
+                    _store.GetMeta("desktopFolder.beforeFirstSwitch"),
+                });
+                ImageSource? icon = iconPath is not null ? ExtractIconImage(iconPath) : null;
+                string displayName = Path.GetFileNameWithoutExtension(item.FileName);
+
+                bool hasPos = layoutMap.TryGetValue(displayName, out var pos) ||
+                              layoutMap.TryGetValue(item.FileName, out pos) ||
+                              layoutMap.TryGetValue(item.ItemKey, out pos);
                 visibleIcons.Add(new PreviewIconEntry(
-                    vm.DisplayName,
-                    vm.Icon,
+                    displayName,
+                    icon,
                     hasPos ? pos.X : null,
                     hasPos ? pos.Y : null));
             }
@@ -1306,75 +1273,40 @@ public partial class MainWindow : Window
         DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, _taskbarSettings, ExtractIconImage);
     }
 
+    // --- Modales de configuration ---
+
+    private void OpenWallpaperSettingsDialog()
+    {
+        if (_selected is null) return;
+        var dlg = new WallpaperSettingsDialog(this, _selected);
+        dlg.Owner = this;
+        dlg.ShowDialog();
+    }
+
+    private void OpenIconsSettingsDialog()
+    {
+        if (_selected is null) return;
+        var dlg = new IconsSettingsDialog(_store, _selected, _iconVisibility, _folders, ExtractIconImage);
+        dlg.Owner = this;
+        if (dlg.ShowDialog() == true)
+        {
+            RefreshDesktopPreview();
+        }
+    }
+
+    private void OpenTaskbarSettingsDialog()
+    {
+        if (_selected is null) return;
+        var dlg = new TaskbarSettingsDialog(_store, _selected, _taskbarSettings, ExtractIconImage, settings =>
+        {
+            _taskbarSettings = settings;
+            RefreshDesktopPreview();
+        });
+        dlg.Owner = this;
+        dlg.ShowDialog();
+    }
+
     // ---------- Barre des tâches custom (phase 2) ----------
-
-    private void InitTaskbarSettingsUi()
-    {
-        _initializingTaskbarSettings = true;
-        try
-        {
-            TaskbarEnabledCheck.IsChecked = _taskbarSettings.Enabled;
-            TaskbarAutoHideCheck.IsChecked = _taskbarSettings.AutoHide;
-            // Ordre des ComboBoxItem (XAML) = ordre des enums Core (Bottom/Top/Left/Right, Win11/Dock/Pill/Classic).
-            TaskbarPositionCombo.SelectedIndex = (int)_taskbarSettings.Position;
-            TaskbarShapeCombo.SelectedIndex = (int)_taskbarSettings.Shape;
-            TaskbarOpacityCombo.SelectedIndex = NearestOpacityIndex(_taskbarSettings.OpacityPercent);
-            // Phase 4 : alignement (Left/Center = ordre enum), épaisseur, multi-écrans, boutons système.
-            TaskbarAlignmentCombo.SelectedIndex = (int)_taskbarSettings.Alignment;
-            TaskbarThicknessCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.ThicknessDip);
-            if (TaskbarHeightCombo is not null)
-                TaskbarHeightCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.EffectiveHeightDip);
-            TaskbarShowOnAllMonitorsCheck.IsChecked = _taskbarSettings.ShowOnAllMonitors;
-            TaskbarShowWindowsButtonCheck.IsChecked = _taskbarSettings.ShowWindowsButton;
-            TaskbarShowTaskViewCheck.IsChecked = _taskbarSettings.ShowTaskViewButton;
-            TaskbarLengthCombo.SelectedIndex = NearestLengthIndex(_taskbarSettings.LengthPercent);
-            TaskbarNativeCombo.SelectedIndex = (int)_taskbarSettings.NativeTaskbar;
-            BuildTaskbarColorButtons();
-            RefreshTaskbarPinnedList();
-
-            // Espacement des icônes (grille personnalisée) — slider.
-            if (TaskbarIconSpacingSlider is not null)
-                TaskbarIconSpacingSlider.Value = _taskbarSettings.IconSpacingDip;
-            if (TaskbarIconSpacingValue is not null)
-                TaskbarIconSpacingValue.Text = $"{_taskbarSettings.IconSpacingDip:0} DIP";
-        }
-        finally { _initializingTaskbarSettings = false; }
-    }
-
-    private void BuildTaskbarColorButtons()
-    {
-        TaskbarColorPanel.Children.Clear();
-        foreach (string hex in TaskbarColorChoices)
-        {
-            var button = new Button
-            {
-                Width = 30,
-                Height = 30,
-                Margin = new Thickness(4),
-                Tag = hex,
-                ToolTip = hex,
-                BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
-            };
-            try { button.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
-            catch { button.Background = new SolidColorBrush(Colors.Gray); }
-            button.Click += TaskbarColor_Click;
-            TaskbarColorPanel.Children.Add(button);
-        }
-        RefreshTaskbarColorButtons();
-    }
-
-    private void RefreshTaskbarColorButtons()
-    {
-        foreach (Button button in TaskbarColorPanel.Children.OfType<Button>())
-        {
-            bool selected = string.Equals(button.Tag as string, _taskbarSettings.ColorHex, StringComparison.OrdinalIgnoreCase);
-            button.BorderThickness = new Thickness(selected ? 3 : 1);
-            button.BorderBrush = selected
-                ? new SolidColorBrush(Colors.White)
-                : new SolidColorBrush(Color.FromArgb(90, 255, 255, 255));
-        }
-    }
 
     /// <summary>Slug du profil ACTIF (meta activeProfileId), ou null si aucun profil actif.</summary>
     private string? ActiveProfileSlug()
@@ -1443,39 +1375,14 @@ public partial class MainWindow : Window
         return clone;
     }
 
-    /// <summary>True si le profil édité dans l'onglet EST le profil actif (ses réglages s'appliquent en direct).</summary>
-    private bool IsEditingActiveProfile() =>
-        string.Equals(_taskbarProfileSlug, _activeTaskbarSlug, StringComparison.Ordinal);
-
-    /// <summary>
-    /// L'onglet barre édite le profil SÉLECTIONNÉ dans la liste (comme icônes et
-    /// fond d'écran) : chaque sélection recharge SON fichier settings-{slug}.json.
-    /// Si le profil sélectionné est l'actif, l'objet édité EST l'objet appliqué.
-    /// </summary>
-    private void SyncEditedTaskbarProfile()
-    {
-        string? slug = _selected?.Slug;
-        if (string.Equals(slug, _taskbarProfileSlug, StringComparison.Ordinal)) return;
-
-        // L'édité courant est déjà persisté à chaque modification (PersistTaskbarSettings).
-        _taskbarProfileSlug = slug;
-        _taskbarSettings = string.Equals(slug, _activeTaskbarSlug, StringComparison.Ordinal)
-            ? _activeTaskbarSettings
-            : LoadTaskbarSettingsForProfile(slug);
-        InitTaskbarSettingsUi();
-        FileLog.Write("taskbar", $"Édition barre des tâches : profil {slug ?? "(global)"} chargé");
-    }
-
     /// <summary>
     /// Suit le profil ACTIF : à chaque bascule, charger/appliquer settings-{slug}.json
     /// du nouveau profil (profil sans barre, dock rose, 2 docks… chacun le sien).
     /// Appelé au tick de synchro VD (200 ms) et juste après un Basculer — couvre
     /// les bascules app, tray et Ctrl+Win+Flèches, qui écrivent meta activeProfileId.
-    /// L'édition (profil sélectionné) n'est rechargée que si elle devient l'actif.
     /// </summary>
-    private void SyncTaskbarProfile()
+    private void SyncTaskbarProfile(string? slug)
     {
-        string? slug = ActiveProfileSlug();
         if (string.Equals(slug, _activeTaskbarSlug, StringComparison.Ordinal)) return;
 
         // Ne pas ressusciter le fichier d'un profil supprimé entre-temps.
@@ -1491,23 +1398,14 @@ public partial class MainWindow : Window
         _activeTaskbarSettings = LoadTaskbarSettingsForProfile(slug);
         _activeTaskbarLoaded = true;
         _taskbarHost.Apply(_activeTaskbarSettings);
-        if (IsEditingActiveProfile())
+        
+        // If we're editing the active profile, update the local settings object
+        if (string.Equals(_taskbarProfileSlug, _activeTaskbarSlug, StringComparison.Ordinal))
         {
             _taskbarSettings = _activeTaskbarSettings;
-            InitTaskbarSettingsUi();
         }
-        else
-        {
-            UpdateTaskbarProfileNote();
-        }
+        
         FileLog.Write("taskbar", $"Barre des tâches du profil {slug ?? "(global)"} chargée");
-    }
-
-    /// <summary>Note de l'onglet barre : profil édité (sélectionné) et profil actif réellement affiché.
-    /// Supprimé : l'UI n'affiche plus cette note verbose.</summary>
-    private void UpdateTaskbarProfileNote()
-    {
-        // Intentionally empty - the verbose profile note was removed from the UI
     }
 
     /// <summary>Persiste l'édition courante dans SON fichier profil ; applique en direct seulement si c'est le profil actif.</summary>
@@ -1515,9 +1413,7 @@ public partial class MainWindow : Window
     {
         try { TaskbarSettingsStore.Save(_taskbarSettings); }
         catch (Exception ex) { FileLog.Write("taskbar", $"Réglages barre des tâches non persistés : {ex.Message}"); }
-        RefreshTaskbarColorButtons();
-        RefreshTaskbarPinnedList();
-        if (IsEditingActiveProfile())
+        if (string.Equals(_taskbarProfileSlug, _activeTaskbarSlug, StringComparison.Ordinal))
         {
             _activeTaskbarSettings = _taskbarSettings;
             _taskbarHost.Apply(_taskbarSettings);
@@ -1534,295 +1430,9 @@ public partial class MainWindow : Window
     {
         try { TaskbarSettingsStore.Save(_activeTaskbarSettings); }
         catch (Exception ex) { FileLog.Write("taskbar", $"Réglages barre active non persistés : {ex.Message}"); }
-        if (IsEditingActiveProfile())
+        if (string.Equals(_taskbarProfileSlug, _activeTaskbarSlug, StringComparison.Ordinal))
         {
             _taskbarSettings = _activeTaskbarSettings;
-            RefreshTaskbarColorButtons();
-            RefreshTaskbarPinnedList();
-        }
-    }
-
-    private static int NearestOpacityIndex(int percent)
-    {
-        int best = 0;
-        int bestDiff = int.MaxValue;
-        for (int i = 0; i < TaskbarOpacityChoices.Length; i++)
-        {
-            int diff = Math.Abs(TaskbarOpacityChoices[i] - percent);
-            if (diff < bestDiff) { bestDiff = diff; best = i; }
-        }
-        return best;
-    }
-
-    private void TaskbarEnabledCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializingTaskbarSettings) return;
-        _taskbarSettings.Enabled = TaskbarEnabledCheck.IsChecked == true;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarPositionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarPositionCombo.SelectedIndex < 0) return;
-        _taskbarSettings.Position = (TaskbarPosition)TaskbarPositionCombo.SelectedIndex;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarShapeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarShapeCombo.SelectedIndex < 0) return;
-        _taskbarSettings.Shape = (TaskbarShape)TaskbarShapeCombo.SelectedIndex;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarOpacityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarOpacityCombo.SelectedIndex < 0) return;
-        _taskbarSettings.OpacityPercent = TaskbarOpacityChoices[TaskbarOpacityCombo.SelectedIndex];
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarColor_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string hex })
-        {
-            _taskbarSettings.ColorHex = hex;
-            PersistTaskbarSettings();
-        }
-    }
-
-    private void TaskbarAutoHideCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializingTaskbarSettings) return;
-        _taskbarSettings.AutoHide = TaskbarAutoHideCheck.IsChecked == true;
-        PersistTaskbarSettings();
-    }
-
-    private static int NearestThicknessIndex(double dip)
-    {
-        int best = 1;
-        double bestDiff = double.MaxValue;
-        for (int i = 0; i < TaskbarThicknessChoices.Length; i++)
-        {
-            double diff = Math.Abs(TaskbarThicknessChoices[i] - dip);
-            if (diff < bestDiff) { bestDiff = diff; best = i; }
-        }
-        return best;
-    }
-
-    private static int NearestLengthIndex(int lengthPercent)
-    {
-        int best = 4;
-        int bestDiff = int.MaxValue;
-        for (int i = 0; i < TaskbarLengthChoices.Length; i++)
-        {
-            int diff = Math.Abs(TaskbarLengthChoices[i] - lengthPercent);
-            if (diff < bestDiff) { bestDiff = diff; best = i; }
-        }
-        return best;
-    }
-
-    private void TaskbarAlignmentCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarAlignmentCombo.SelectedIndex < 0) return;
-        _taskbarSettings.Alignment = (TaskbarAlignment)TaskbarAlignmentCombo.SelectedIndex;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarIconSpacingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_initializingTaskbarSettings) return;
-        _taskbarSettings.IconSpacingDip = e.NewValue;
-        if (TaskbarIconSpacingValue is not null)
-            TaskbarIconSpacingValue.Text = $"{e.NewValue:0} DIP";
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarThicknessCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarThicknessCombo.SelectedIndex < 0) return;
-        // Épaisseur = taille des icônes. Ne change PAS la hauteur sur l'écran
-        // (réglée séparément ci-dessous) : les icônes sont bornées par HeightDip.
-        _taskbarSettings.ThicknessDip = TaskbarThicknessChoices[TaskbarThicknessCombo.SelectedIndex];
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarHeightCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarHeightCombo.SelectedIndex < 0) return;
-        // Hauteur occupée sur l'écran (fenêtre + zone de travail réservée).
-        _taskbarSettings.HeightDip = TaskbarThicknessChoices[TaskbarHeightCombo.SelectedIndex];
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarShowOnAllMonitorsCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializingTaskbarSettings) return;
-        _taskbarSettings.ShowOnAllMonitors = TaskbarShowOnAllMonitorsCheck.IsChecked == true;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarShowWindowsButtonCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializingTaskbarSettings) return;
-        _taskbarSettings.ShowWindowsButton = TaskbarShowWindowsButtonCheck.IsChecked == true;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarShowTaskViewCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializingTaskbarSettings) return;
-        _taskbarSettings.ShowTaskViewButton = TaskbarShowTaskViewCheck.IsChecked == true;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarNativeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarNativeCombo.SelectedIndex < 0) return;
-        _taskbarSettings.NativeTaskbar = (NativeTaskbarVisibility)TaskbarNativeCombo.SelectedIndex;
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarLengthCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializingTaskbarSettings || TaskbarLengthCombo.SelectedIndex < 0) return;
-        _taskbarSettings.LengthPercent = TaskbarLengthChoices[TaskbarLengthCombo.SelectedIndex];
-        PersistTaskbarSettings();
-    }
-
-    private void TaskbarTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (TaskbarTabControl is null) return;
-        switch (TaskbarTabControl.SelectedIndex)
-        {
-            case 0: // Apparence
-                TaskbarTabAppearance.Visibility = Visibility.Visible;
-                TaskbarTabTray.Visibility = Visibility.Collapsed;
-                TaskbarTabIcons.Visibility = Visibility.Collapsed;
-                break;
-            case 1: // Zone de notification
-                TaskbarTabAppearance.Visibility = Visibility.Collapsed;
-                TaskbarTabTray.Visibility = Visibility.Visible;
-                TaskbarTabIcons.Visibility = Visibility.Collapsed;
-                break;
-            case 2: // Icônes
-                TaskbarTabAppearance.Visibility = Visibility.Collapsed;
-                TaskbarTabTray.Visibility = Visibility.Collapsed;
-                TaskbarTabIcons.Visibility = Visibility.Visible;
-                break;
-        }
-    }
-
-    private void RefreshTaskbarPinnedList()
-    {
-        if (TaskbarPinnedPanel is null) return;
-        _taskbarSettings.PinnedApps ??= new List<PinnedTaskbarApp>();
-        TaskbarPinnedPanel.Children.Clear();
-
-        if (_taskbarSettings.PinnedApps.Count == 0)
-        {
-            TaskbarPinnedPanel.Children.Add(new TextBlock
-            {
-                Text = Loc.Get("Taskbar_NoPinned"),
-                Foreground = (Brush)TryFindResource("DsMuted"),
-                FontSize = 12,
-                Margin = new Thickness(0, 0, 0, 8),
-            });
-            return;
-        }
-
-        foreach (var pin in _taskbarSettings.PinnedApps)
-        {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-
-            var iconSource = RunningWindowTracker.GetIcon(pin.EffectiveTargetPath) ??
-                             RunningWindowTracker.GetIcon(pin.Path);
-            if (iconSource is not null)
-            {
-                row.Children.Add(new Image
-                {
-                    Source = iconSource,
-                    Width = 24,
-                    Height = 24,
-                    Stretch = Stretch.Uniform,
-                    Margin = new Thickness(0, 0, 8, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-            }
-
-            row.Children.Add(new TextBlock
-            {
-                Text = pin.DisplayName,
-                Foreground = (Brush)TryFindResource("DsForeground"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0),
-                ToolTip = pin.Path,
-            });
-
-            var removeButton = new Button
-            {
-                Content = "✕",
-                Tag = pin,
-                ToolTip = Loc.Get("Taskbar_RemovePinned"),
-                Padding = new Thickness(6, 0, 6, 0),
-                MinWidth = 26,
-                MinHeight = 26,
-            };
-            removeButton.Click += RemoveTaskbarPinned_Click;
-            row.Children.Add(removeButton);
-            TaskbarPinnedPanel.Children.Add(row);
-        }
-    }
-
-    private void AddTaskbarPinned_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = Loc.Get("Taskbar_AddPinned"),
-            Filter = "Applications et raccourcis (*.exe;*.lnk)|*.exe;*.lnk|Tous les fichiers (*.*)|*.*",
-            Multiselect = false,
-        };
-        if (dialog.ShowDialog(this) != true) return;
-
-        string chosenPath = dialog.FileName;
-        string? targetPath = null;
-        if (string.Equals(Path.GetExtension(chosenPath), ".lnk", StringComparison.OrdinalIgnoreCase) &&
-            ShortcutResolver.TryResolve(chosenPath, out string resolved, out _, out _) &&
-            !string.IsNullOrWhiteSpace(resolved) &&
-            !string.Equals(resolved, chosenPath, StringComparison.OrdinalIgnoreCase))
-        {
-            targetPath = resolved;
-        }
-
-        string normalizedChosen = RunningWindowTracker.NormalizePath(chosenPath);
-        string normalizedTarget = RunningWindowTracker.NormalizePath(targetPath ?? chosenPath);
-        bool alreadyPinned = _taskbarSettings.PinnedApps.Any(p =>
-            string.Equals(RunningWindowTracker.NormalizePath(p.Path), normalizedChosen, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(RunningWindowTracker.NormalizePath(p.EffectiveTargetPath), normalizedTarget, StringComparison.OrdinalIgnoreCase));
-        if (alreadyPinned)
-        {
-            TaskbarPinnedStatus.Text = Loc.Get("Taskbar_AlreadyPinned");
-            return;
-        }
-
-        string displayName = Path.GetFileNameWithoutExtension(chosenPath);
-        _taskbarSettings.PinnedApps.Add(new PinnedTaskbarApp
-        {
-            Path = chosenPath,
-            TargetPath = targetPath,
-            DisplayName = displayName,
-        });
-        PersistTaskbarSettings();
-        TaskbarPinnedStatus.Text = Loc.Format("Taskbar_PinnedAddedFormat", displayName);
-    }
-
-    private void RemoveTaskbarPinned_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: PinnedTaskbarApp pin })
-        {
-            _taskbarSettings.PinnedApps.Remove(pin);
-            PersistTaskbarSettings();
-            TaskbarPinnedStatus.Text = Loc.Format("Taskbar_UnpinnedFormat", pin.DisplayName);
         }
     }
 
@@ -1920,96 +1530,13 @@ public partial class MainWindow : Window
 
     private void LoadIconCatalog()
     {
-        // Rafraîchit le catalogue (icônes créées sur le bureau scopées au profil actif en base).
-        // Throttlé à 10 s : le scan énumère disque + écrit en base ; le relancer à chaque
-        // clic de sélection rendait l'UI saccadée. Le contenu du catalogue change rarement.
-        if (DateTime.UtcNow - _lastIconCatalogScanUtc >= TimeSpan.FromSeconds(10))
-        {
-            _lastIconCatalogScanUtc = DateTime.UtcNow;
-            try { _iconVisibility.ScanCatalog(_store, ActiveProfileId()); }
-            catch (Exception ex) { FileLog.Write("icons", $"Scan avant chargement du catalogue échoué : {ex.Message}"); }
-        }
-
-        foreach (var vm in _iconVMs) vm.PropertyChanged -= IconVm_PropertyChanged;
-        _iconVMs.Clear();
-        IconCatalogList.Items.Clear();
-
-        if (_selected is null)
-        {
-            IconCatalogStatus.Text = Loc.Get("Status_SelectProfile");
-            return;
-        }
-
-        var visibility = _store.GetIconVisibilityMap(_selected.Id);
-
-        // Dossiers où retrouver le fichier réel de chaque entrée (pour sa vraie icône),
-        // par ordre de priorité : bureau affiché, stash du profil, dossier d'origine, profils/stashs.
-        var userDirs = new System.Collections.Generic.List<string?>
-        {
-            _folders.GetCurrentDesktopFolder(),
-            _iconVisibility.StashDirForSlug(_selected.Slug),
-            _store.GetMeta("desktopFolder.beforeFirstSwitch"),
-        };
-        foreach (var p in _store.ListProfiles(includeDeleted: true))
-        {
-            userDirs.Add(string.IsNullOrWhiteSpace(p.DesktopFolderPath)
-                ? DeskPaths.DesktopFolderForSlug(p.Slug) : p.DesktopFolderPath);
-            userDirs.Add(_iconVisibility.StashDirForSlug(p.Slug));
-        }
-        string publicDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
-
-        foreach (var item in _store.ListCatalogItems())
-        {
-            bool visible = item.Kind == DesktopItemKind.Public
-                || !visibility.TryGetValue(item.ItemKey, out bool v) || v;
-            string? path = ResolveItemPath(item, item.Kind == DesktopItemKind.Public
-                ? new System.Collections.Generic.List<string?> { publicDir }
-                : userDirs);
-            if (path is null)
-                continue; // fichier introuvable sur le disque : retiré de la liste après scan
-            var vm = new IconCatalogViewModel(item, visible, path is null ? null : ExtractIconImage(path), path is not null);
-            vm.PropertyChanged += IconVm_PropertyChanged;
-            _iconVMs.Add(vm);
-            IconCatalogList.Items.Add(vm);
-        }
-        IconCatalogStatus.Text = _iconVMs.Count == 0
-            ? Loc.Get("Icons_CatalogEmpty")
-            : Loc.Format("Icons_KnownForFormat", _iconVMs.Count, _selected.Name);
+        // Icon catalog management moved to IconsSettingsDialog modal.
+        // This method is kept for any external callers but does nothing.
+        if (_selected is null) return;
         RefreshDesktopPreview();
     }
 
-    private void IconVm_PropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (_updatingIconVisibility) return;
-        if (e.PropertyName != nameof(IconCatalogViewModel.Visible)) return;
-        if (sender is not IconCatalogViewModel vm || _selected is null) return;
-        bool isActive = ActiveProfileId() == _selected.Id;
-        if (isActive) CaptureLayoutTo(_selected);
-        try
-        {
-            if (isActive)
-            {
-                var sync = _orchestrator.SetActiveIconVisibility(_selected, vm.ItemKey, vm.Visible);
-                IconCatalogStatus.Text = sync.Detail + Loc.Get("Icons_RestoringPositionsSuffix");
-            }
-            else
-            {
-                _store.SetIconVisibility(_selected.Id, vm.ItemKey, vm.Visible);
-                IconCatalogStatus.Text = Loc.Get("Icons_AppliedNextSwitch");
-            }
-            _store.Audit("icons.visibility", JsonSerializer.Serialize(new { _selected.Slug, vm.ItemKey, vm.Visible }));
-            RefreshDesktopPreview();
-        }
-        catch (Exception ex)
-        {
-            FileLog.Write("icons", $"Modification de visibilité échouée : {ex.Message}");
-            var visibility = _store.GetIconVisibilityMap(_selected.Id);
-            _updatingIconVisibility = true;
-            try { vm.Visible = !visibility.TryGetValue(vm.ItemKey, out bool saved) || saved; }
-            finally { _updatingIconVisibility = false; }
-            IconCatalogStatus.Text = Loc.Format("Icons_IncompleteFormat", ex.Message);
-        }
-    }
+    // IconVm_PropertyChanged removed - icon visibility now managed in IconsSettingsDialog
 
     /// <summary>
     /// Demande « Envoyer vers → DeskSphere – Ajouter au profil N » (thread UI, via pipe ou lancement à froid).
@@ -2052,66 +1579,6 @@ public partial class MainWindow : Window
             FileLog.Write("sendto", $"Ajout échoué ({request.SourcePath} -> profil {request.ProfileKey}) : {ex.Message}");
             _tray.Notify(Loc.Get("Tray_FailureTitle"), ex.Message);
             return (false, ex.Message);
-        }
-    }
-
-    private void ScanIconsCatalog_Click(object sender, RoutedEventArgs e)
-    {
-        int count = _iconVisibility.ScanCatalog(_store, ActiveProfileId());
-        LoadIconCatalog();
-        SetStatus(Loc.Format("Status_IconsCatalogScannedFormat", count));
-    }
-
-    // ---------- Widgets / État ----------
-
-    private void RefreshState_Click(object sender, RoutedEventArgs e) => RefreshState();
-
-    private void RefreshState()
-    {
-        try
-        {
-            if (FeaturesList is not null)
-            {
-                FeaturesList.Items.Clear();
-                var vd = _virtualDesktops.GetStatus();
-                FeaturesList.Items.Add(Loc.Format("Feature_VirtualDesktopsFormat", vd.State, vd.Detail));
-                var ic = _icons.GetStatus();
-                FeaturesList.Items.Add(Loc.Format("Feature_IconsFormat", ic.State, ic.Detail));
-                string? displayedFolder = _folders.GetCurrentDesktopFolder();
-                FeaturesList.Items.Add(Loc.Format("Feature_DesktopFolderFormat", displayedFolder ?? Loc.Get("Common_Unreadable")) +
-                    (_folders.IsOneDriveManaged() ? Loc.Get("Feature_OneDriveSuffix") : ""));
-                FeaturesList.Items.Add(DesktopFolderService.IsDeskSphereProfileFolder(displayedFolder)
-                    ? Loc.Get("Feature_LegacyWarning")
-                    : Loc.Get("Feature_RegistryOriginal"));
-            }
-
-            string vdCurrent = _virtualDesktops.TryGetCurrentDesktopId(out Guid id)
-                ? id.ToString()
-                : Loc.Get("Common_Unknown");
-            if (StateInfo is not null)
-                StateInfo.Text = Loc.Format("State_InfoFormat", _virtualDesktops.Build, vdCurrent);
-
-            string logFile = Path.Combine(DeskPaths.LogsDir, $"desksphere-{DateTime.Now:yyyyMMdd}.log");
-            if (File.Exists(logFile))
-            {
-                var lines = File.ReadAllLines(logFile);
-                var last50 = lines.Skip(Math.Max(0, lines.Length - 50)).Reverse().ToArray();
-                if (LogBox is not null)
-                {
-                    LogBox.Text = Loc.Get("State_LogHeader") + "\n" + string.Join("\n", last50);
-                    LogBox.ScrollToHome();
-                }
-            }
-            else
-            {
-                if (LogBox is not null)
-                    LogBox.Text = Loc.Get("State_LogEmpty");
-            }
-        }
-        catch (Exception ex)
-        {
-            if (StateInfo is not null)
-                StateInfo.Text = Loc.Format("State_UnreadableFormat", ex.Message);
         }
     }
 
@@ -2552,6 +2019,104 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Ajoute un fichier de fond d'écran au catalogue (copie dans le dossier utilisateur).</summary>
+    public void AddWallpaperFile(string filePath)
+    {
+        try
+        {
+            Directory.CreateDirectory(DeskPaths.WallpapersDir);
+
+            // Déjà dans le catalogue (même chemin) : rien à faire.
+            if (AvailableWallpapers.Any(w => string.Equals(w.FullPath, filePath, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            string dest = Path.Combine(DeskPaths.WallpapersDir, Path.GetFileName(filePath));
+            if (!string.Equals(filePath, dest, StringComparison.OrdinalIgnoreCase))
+            {
+                // Nom déjà pris dans le dossier utilisateur : suffixe « (2) », « (3) »…
+                if (File.Exists(dest))
+                {
+                    string name = Path.GetFileNameWithoutExtension(dest);
+                    string ext = Path.GetExtension(dest);
+                    int i = 2;
+                    string candidate;
+                    do { candidate = Path.Combine(DeskPaths.WallpapersDir, $"{name} ({i++}){ext}"); }
+                    while (File.Exists(candidate));
+                    dest = candidate;
+                }
+                File.Copy(filePath, dest, overwrite: false);
+            }
+
+            var item = new WallpaperItem
+            {
+                DisplayName = Path.GetFileNameWithoutExtension(dest),
+                FullPath = dest
+            };
+
+            // Insertion triée par nom + retrait d'un éventuel doublon fourni de même nom.
+            int idx = AvailableWallpapers.ToList()
+                .FindIndex(w => string.Compare(w.DisplayName, item.DisplayName, StringComparison.OrdinalIgnoreCase) > 0);
+            if (idx < 0) idx = AvailableWallpapers.Count;
+            AvailableWallpapers.Insert(idx, item);
+            for (int i = AvailableWallpapers.Count - 1; i >= 0; i--)
+            {
+                if (i != idx && string.Equals(AvailableWallpapers[i].DisplayName, item.DisplayName, StringComparison.OrdinalIgnoreCase))
+                    AvailableWallpapers.RemoveAt(i);
+            }
+
+            PreloadWallpaperThumbnail(item);
+            RefreshWallpaperBadge();
+            FileLog.Write("wallpapers", $"Ajout utilisateur : {dest}");
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("wallpapers", $"Ajout échoué ({filePath}) : {ex.Message}");
+            throw;
+        }
+    }
+
+    /// <summary>Supprime un fond d'écran du catalogue et du disque.</summary>
+    public void DeleteWallpaperFile(string fullPath)
+    {
+        try
+        {
+            if (File.Exists(fullPath)) File.Delete(fullPath);
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("wallpapers", $"Suppression fichier échouée : {ex.Message}");
+            throw;
+        }
+
+        WallpaperThumbs.Delete(fullPath);
+        var itemToRemove = AvailableWallpapers.FirstOrDefault(w => string.Equals(w.FullPath, fullPath, StringComparison.OrdinalIgnoreCase));
+        if (itemToRemove is not null)
+            AvailableWallpapers.Remove(itemToRemove);
+
+        // Retirer le fond des profils qui l'utilisaient.
+        foreach (var p in _store.ListProfiles())
+        {
+            if (string.Equals(p.WallpaperPath, fullPath, StringComparison.OrdinalIgnoreCase))
+            {
+                p.WallpaperPath = null;
+                _store.UpsertProfile(p);
+            }
+        }
+        if (_selected is not null && string.Equals(_selected.WallpaperPath, fullPath, StringComparison.OrdinalIgnoreCase))
+            _selected.WallpaperPath = null;
+
+        RefreshWallpaperBadge();
+        FileLog.Write("wallpapers", $"Suppression : {fullPath}");
+    }
+
+    /// <summary>Sauvegarde un profil dans la base de données.</summary>
+    public void SaveProfile(DesktopProfile profile)
+    {
+        _store.UpsertProfile(profile);
+    }
+
     /// <summary>Décode la miniature (cache WallpaperThumbs) en arrière-plan et l'assigne à l'item dès qu'elle est prête.</summary>
     private void PreloadWallpaperThumbnail(WallpaperItem item)
     {
@@ -2772,7 +2337,6 @@ public partial class MainWindow : Window
         if (wasSelectedProfile)
         {
             _selected!.WallpaperPath = dest;
-            WallpaperPathBox.Text = dest;
         }
 
         item.FullPath = dest;
@@ -2836,7 +2400,6 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(path)) return;
 
         // Applique immédiatement le fond d'écran au profil sélectionné (pas besoin de cliquer sur "Sauvegarder").
-        WallpaperPathBox.Text = path;
         if (_selected is not null)
         {
             _selected.WallpaperPath = path;
@@ -3175,26 +2738,14 @@ public partial class MainWindow : Window
         Backup_Click(null, new RoutedEventArgs());
     }
 
-    public string GetStateInfoText()
-    {
-        return StateInfo?.Text ?? "";
-    }
+    /// <summary>Stub — état du bureau déplacé dans les modales de configuration.</summary>
+    private void RefreshState() { }
 
-    public List<string> GetFeaturesListItems()
-    {
-        var items = new List<string>();
-        if (FeaturesList != null)
-        {
-            foreach (var item in FeaturesList.Items)
-                items.Add(item?.ToString() ?? "");
-        }
-        return items;
-    }
+    public string GetStateInfoText() => "";
 
-    public string GetLogBoxText()
-    {
-        return LogBox?.Text ?? "";
-    }
+    public List<string> GetFeaturesListItems() => new();
+
+    public string GetLogBoxText() => "";
 }
 
 public class WallpaperItem : INotifyPropertyChanged
