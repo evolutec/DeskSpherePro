@@ -51,13 +51,18 @@ public partial class MainWindow : Window
     private static readonly int[] TaskbarLengthChoices = { 50, 65, 75, 85, 100 };
     private static readonly string[] TaskbarColorChoices =
     {
-        "#232733", "#101828", "#1D4ED8", "#0E7490", "#6D28D9", "#7F1D1D", "#14532D", "#F8FAFC",
+        // Row 1: Dark neutrals & blues
+        "#101828", "#1E1E2E", "#232733", "#1D4ED8",
+        // Row 2: Purples & pinks
+        "#6D28D9", "#9333EA", "#C026D3", "#DB2777",
+        // Row 3: Cyans, teals, greens
+        "#0E7490", "#0D9488", "#14532D", "#166534",
+        // Row 4: Warm & light
+        "#B45309", "#C2410C", "#F8FAFC", "#E2E8F0",
     };
     private readonly SwitchOrchestrator _orchestrator;
     private readonly TrayAgent _tray;
-    private TitleBarMoverService? _titleBarMover;
     private AddToProfilePipeServer? _addToProfileServer;
-    private bool _initializingIntegrations;
     private readonly DispatcherTimer _vdSyncTimer;
     private readonly DispatcherTimer _layoutCaptureTimer;
     // État capture continue (voir ContinuousLayoutCapture_Tick)
@@ -90,7 +95,6 @@ public partial class MainWindow : Window
     private TextBlock? StateInfo;
     private ListBox? FeaturesList;
     private TextBox? LogBox;
-    private CheckBox? TitleBarMoverCheck;
     public ObservableCollection<WallpaperItem> AvailableWallpapers { get; } = new();
 
     // DwmSetWindowAttribute pour colorer la barre de titre (Windows 10 2004+ / 11)
@@ -118,12 +122,6 @@ public partial class MainWindow : Window
             Loc.SetLanguage(code);
             SetLanguageMeta(code);
             FlowDirection = Loc.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
-        };
-        SettingsOverlay.TitleBarMoverToggled += enabled =>
-        {
-            SetTitleBarMoverMeta(enabled);
-            if (enabled) StartTitleBarMoverPublic();
-            else StopTitleBarMoverPublic();
         };
 
         StateOverlay.CloseRequested += (_, _) => CloseStatePanel();
@@ -161,6 +159,10 @@ public partial class MainWindow : Window
             CloseProfilePanel();
         };
 
+        DesktopPreview.WallpaperClicked += (_, _) => SwitchCustomizationSection(PreviewSection.Wallpaper);
+        DesktopPreview.IconsClicked += (_, _) => SwitchCustomizationSection(PreviewSection.Icons);
+        DesktopPreview.TaskbarClicked += (_, _) => SwitchCustomizationSection(PreviewSection.Taskbar);
+
         // Gère le scroll de la souris dans l'onglet Icônes : route les événements
         // molette du ListBox vers le ScrollViewer parent, afin que le scroll fonctionne
         // partout dans l'onglet, pas seulement au bord des cartes.
@@ -168,7 +170,7 @@ public partial class MainWindow : Window
         {
             IconCatalogList.PreviewMouseWheel += (s, e) =>
             {
-                if (IconsScrollViewer == null) return;
+                if (IconsMenuPanel == null) return;
                 e.Handled = true;
                 // e.Delta vaut ±120 par cran de molette ; on scrolle d'autant de lignes
                 // que le paramètre système (typiquement 3 lignes/cran), comme le scroll natif.
@@ -177,8 +179,8 @@ public partial class MainWindow : Window
                 int steps = Math.Abs(notches) * Math.Max(1, System.Windows.SystemParameters.WheelScrollLines);
                 for (int i = 0; i < steps; i++)
                 {
-                    if (notches > 0) IconsScrollViewer.LineUp();
-                    else IconsScrollViewer.LineDown();
+                    if (notches > 0) IconsMenuPanel.LineUp();
+                    else IconsMenuPanel.LineDown();
                 }
             };
         }
@@ -330,19 +332,8 @@ public partial class MainWindow : Window
         _currentBundle = savedBundle;
         if (Bundles.ContainsKey(savedBundle)) ApplyBundle(savedBundle);
 
-        // Intégrations Windows : raccourcis « Envoyer vers » par profil + bouton de barre de titre.
-        // Valeurs par défaut activées ; réglages dans le panneau Paramètres.
-        _initializingIntegrations = true;
-        try
-        {
-            bool titleBarEnabled = (_store.GetMeta("ui.titleBarMover") ?? "1") != "0";
-            if (TitleBarMoverCheck is not null)
-                TitleBarMoverCheck.IsChecked = titleBarEnabled;
-            // Raccourcis « Envoyer vers » désactivés pour l'instant : on ne crée plus le lot.
-            SyncSendToShortcuts();
-            if (titleBarEnabled) StartTitleBarMover();
-        }
-        finally { _initializingIntegrations = false; }
+        // Raccourcis « Envoyer vers » désactivés pour l'instant : on ne crée plus le lot.
+        SyncSendToShortcuts();
 
         // Demandes --add-to-profile des instances secondaires (raccourcis « Envoyer vers ») :
         // exécutées sur ce thread UI, réponse renvoyée au lanceur par le serveur pipe.
@@ -350,8 +341,6 @@ public partial class MainWindow : Window
             request => Dispatcher.Invoke(() => HandleAddToProfileRequest(request)));
         Closed += (_, _) =>
         {
-            _titleBarMover?.Dispose();
-            _titleBarMover = null;
             _addToProfileServer?.Dispose();
             _addToProfileServer = null;
         };
@@ -437,6 +426,7 @@ public partial class MainWindow : Window
             WallpaperPathBox.Text = "";
             RefreshWallpaperBadge();
             SyncEditedTaskbarProfile();
+            RefreshDesktopPreview();
             return;
         }
         WallpaperPathBox.Text = _selected.WallpaperPath ?? "";
@@ -445,6 +435,7 @@ public partial class MainWindow : Window
         RefreshWallpaperBadge();
         // L'onglet barre édite le profil sélectionné : charger SON fichier.
         SyncEditedTaskbarProfile();
+        RefreshDesktopPreview();
     }
 
     /// <summary>
@@ -1259,9 +1250,60 @@ public partial class MainWindow : Window
     /// <summary>Fallback par position actif sauf désactivation explicite en base (META « vdSync.positionalFallback » = « 0 »).</summary>
     private bool PositionalSyncEnabled() => _store.GetMeta("vdSync.positionalFallback") != "0";
 
-    private void MainTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void SelectWallpaperSection_Click(object sender, RoutedEventArgs e) =>
+        SwitchCustomizationSection(PreviewSection.Wallpaper);
+
+    private void SelectIconsSection_Click(object sender, RoutedEventArgs e) =>
+        SwitchCustomizationSection(PreviewSection.Icons);
+
+    private void SelectTaskbarSection_Click(object sender, RoutedEventArgs e) =>
+        SwitchCustomizationSection(PreviewSection.Taskbar);
+
+    private void SwitchCustomizationSection(PreviewSection section)
     {
-        if (IconsTabItem?.IsSelected == true) LoadIconCatalog();
+        WallpaperMenuPanel.Visibility = section == PreviewSection.Wallpaper ? Visibility.Visible : Visibility.Collapsed;
+        IconsMenuPanel.Visibility = section == PreviewSection.Icons ? Visibility.Visible : Visibility.Collapsed;
+        TaskbarMenuPanel.Visibility = section == PreviewSection.Taskbar ? Visibility.Visible : Visibility.Collapsed;
+
+        DesktopPreview.SetActiveSection(section);
+
+        if (section == PreviewSection.Icons && _iconVMs.Count == 0 && _selected is not null)
+            LoadIconCatalog();
+    }
+
+    private void RefreshDesktopPreview()
+    {
+        if (DesktopPreview is null) return;
+
+        PreviewProfileTitle.Text = _selected is not null
+            ? $"Aperçu — {_selected.Name}"
+            : "Aperçu du bureau";
+
+        var visibleIcons = new List<PreviewIconEntry>();
+        if (_selected is not null)
+        {
+            var layoutMap = new Dictionary<string, (double X, double Y)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in _store.LoadVisibleIconLayout(_selected.Id))
+            {
+                if (!string.IsNullOrWhiteSpace(item.ItemName))
+                    layoutMap[item.ItemName] = (item.PosX, item.PosY);
+            }
+
+            foreach (var vm in _iconVMs)
+            {
+                if (!vm.Visible) continue;
+                bool hasPos = layoutMap.TryGetValue(vm.DisplayName, out var pos) ||
+                              layoutMap.TryGetValue(vm.FullDisplayName, out pos) ||
+                              layoutMap.TryGetValue(vm.ItemKey, out pos);
+                visibleIcons.Add(new PreviewIconEntry(
+                    vm.DisplayName,
+                    vm.Icon,
+                    hasPos ? pos.X : null,
+                    hasPos ? pos.Y : null));
+            }
+        }
+
+        DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, _taskbarSettings, ExtractIconImage);
     }
 
     // ---------- Barre des tâches custom (phase 2) ----------
@@ -1284,13 +1326,11 @@ public partial class MainWindow : Window
                 TaskbarHeightCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.EffectiveHeightDip);
             TaskbarShowOnAllMonitorsCheck.IsChecked = _taskbarSettings.ShowOnAllMonitors;
             TaskbarShowWindowsButtonCheck.IsChecked = _taskbarSettings.ShowWindowsButton;
-            TaskbarShowStartButtonCheck.IsChecked = _taskbarSettings.ShowStartButton;
             TaskbarShowTaskViewCheck.IsChecked = _taskbarSettings.ShowTaskViewButton;
             TaskbarLengthCombo.SelectedIndex = NearestLengthIndex(_taskbarSettings.LengthPercent);
             TaskbarNativeCombo.SelectedIndex = (int)_taskbarSettings.NativeTaskbar;
             BuildTaskbarColorButtons();
             RefreshTaskbarPinnedList();
-            UpdateTaskbarProfileNote();
 
             // Espacement des icônes (grille personnalisée) — slider.
             if (TaskbarIconSpacingSlider is not null)
@@ -1414,7 +1454,6 @@ public partial class MainWindow : Window
     /// </summary>
     private void SyncEditedTaskbarProfile()
     {
-        if (TaskbarProfileNote is null) return;
         string? slug = _selected?.Slug;
         if (string.Equals(slug, _taskbarProfileSlug, StringComparison.Ordinal)) return;
 
@@ -1464,22 +1503,11 @@ public partial class MainWindow : Window
         FileLog.Write("taskbar", $"Barre des tâches du profil {slug ?? "(global)"} chargée");
     }
 
-    /// <summary>Note de l'onglet barre : profil édité (sélectionné) et profil actif réellement affiché.</summary>
+    /// <summary>Note de l'onglet barre : profil édité (sélectionné) et profil actif réellement affiché.
+    /// Supprimé : l'UI n'affiche plus cette note verbose.</summary>
     private void UpdateTaskbarProfileNote()
     {
-        if (TaskbarProfileNote is null) return;
-        string editedLabel = _taskbarProfileSlug is { } slug && _store.GetProfile(slug) is { } p
-            ? p.Name
-            : Loc.Get("Taskbar_ProfileGlobal");
-        string text = Loc.Format("Taskbar_ProfileNoteFormat", editedLabel);
-        if (!IsEditingActiveProfile())
-        {
-            string activeLabel = _activeTaskbarSlug is { } activeSlug && _store.GetProfile(activeSlug) is { } active
-                ? active.Name
-                : Loc.Get("Taskbar_ProfileGlobal");
-            text += " " + Loc.Format("Taskbar_ProfileActiveFormat", activeLabel);
-        }
-        TaskbarProfileNote.Text = text;
+        // Intentionally empty - the verbose profile note was removed from the UI
     }
 
     /// <summary>Persiste l'édition courante dans SON fichier profil ; applique en direct seulement si c'est le profil actif.</summary>
@@ -1494,6 +1522,7 @@ public partial class MainWindow : Window
             _activeTaskbarSettings = _taskbarSettings;
             _taskbarHost.Apply(_taskbarSettings);
         }
+        RefreshDesktopPreview();
     }
 
     /// <summary>
@@ -1640,13 +1669,6 @@ public partial class MainWindow : Window
         PersistTaskbarSettings();
     }
 
-    private void TaskbarShowStartButtonCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializingTaskbarSettings) return;
-        _taskbarSettings.ShowStartButton = TaskbarShowStartButtonCheck.IsChecked == true;
-        PersistTaskbarSettings();
-    }
-
     private void TaskbarShowTaskViewCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (_initializingTaskbarSettings) return;
@@ -1666,6 +1688,29 @@ public partial class MainWindow : Window
         if (_initializingTaskbarSettings || TaskbarLengthCombo.SelectedIndex < 0) return;
         _taskbarSettings.LengthPercent = TaskbarLengthChoices[TaskbarLengthCombo.SelectedIndex];
         PersistTaskbarSettings();
+    }
+
+    private void TaskbarTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TaskbarTabControl is null) return;
+        switch (TaskbarTabControl.SelectedIndex)
+        {
+            case 0: // Apparence
+                TaskbarTabAppearance.Visibility = Visibility.Visible;
+                TaskbarTabTray.Visibility = Visibility.Collapsed;
+                TaskbarTabIcons.Visibility = Visibility.Collapsed;
+                break;
+            case 1: // Zone de notification
+                TaskbarTabAppearance.Visibility = Visibility.Collapsed;
+                TaskbarTabTray.Visibility = Visibility.Visible;
+                TaskbarTabIcons.Visibility = Visibility.Collapsed;
+                break;
+            case 2: // Icônes
+                TaskbarTabAppearance.Visibility = Visibility.Collapsed;
+                TaskbarTabTray.Visibility = Visibility.Collapsed;
+                TaskbarTabIcons.Visibility = Visibility.Visible;
+                break;
+        }
     }
 
     private void RefreshTaskbarPinnedList()
@@ -1891,15 +1936,11 @@ public partial class MainWindow : Window
 
         if (_selected is null)
         {
-            IconProfileInfo.Text = "";
             IconCatalogStatus.Text = Loc.Get("Status_SelectProfile");
             return;
         }
 
         var visibility = _store.GetIconVisibilityMap(_selected.Id);
-        string? activeId = ActiveProfileId();
-        var activeProfile = activeId is null ? null : _store.GetProfile(activeId);
-        IconProfileInfo.Text = Loc.Format("Icons_ProfileInfoFormat", _selected.Name, activeProfile?.Name ?? Loc.Get("Common_None"));
 
         // Dossiers où retrouver le fichier réel de chaque entrée (pour sa vraie icône),
         // par ordre de priorité : bureau affiché, stash du profil, dossier d'origine, profils/stashs.
@@ -1934,6 +1975,7 @@ public partial class MainWindow : Window
         IconCatalogStatus.Text = _iconVMs.Count == 0
             ? Loc.Get("Icons_CatalogEmpty")
             : Loc.Format("Icons_KnownForFormat", _iconVMs.Count, _selected.Name);
+        RefreshDesktopPreview();
     }
 
     private void IconVm_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -1956,6 +1998,7 @@ public partial class MainWindow : Window
                 IconCatalogStatus.Text = Loc.Get("Icons_AppliedNextSwitch");
             }
             _store.Audit("icons.visibility", JsonSerializer.Serialize(new { _selected.Slug, vm.ItemKey, vm.Visible }));
+            RefreshDesktopPreview();
         }
         catch (Exception ex)
         {
@@ -2157,8 +2200,6 @@ public partial class MainWindow : Window
 
     // ---------- Paramètres (thème + accent) ----------
 
-    // ---------- Intégrations Windows (Paramètres) ----------
-
     /// <summary>Retire les raccourcis « Envoyer » des profils (désactivé pour l'instant, pas de régénération).</summary>
     private void SyncSendToShortcuts()
     {
@@ -2170,27 +2211,6 @@ public partial class MainWindow : Window
         {
             FileLog.Write("sendto", $"Retrait des raccourcis « Envoyer vers » échoué : {ex.Message}");
         }
-    }
-
-    private void StartTitleBarMover(string? accentHex = null)
-    {
-        if (_titleBarMover is not null)
-        {
-            _titleBarMover.SetAccent(accentHex ?? _store.GetMeta("ui.accent") ?? "#6366F1");
-            return;
-        }
-        _titleBarMover = new TitleBarMoverService(
-            _virtualDesktops,
-            () => _store.ListProfiles(),
-            (title, message) => _tray.Notify(title, message),
-            accentHex ?? _store.GetMeta("ui.accent") ?? "#6366F1");
-    }
-
-    private void StopTitleBarMover()
-    {
-        _titleBarMover?.Dispose();
-        _titleBarMover = null;
-        FileLog.Write("vd", "Bouton barre de titre : service arrêté");
     }
 
     // ----- Bundles de couleurs -----
@@ -2313,7 +2333,6 @@ public partial class MainWindow : Window
 
         RecreateBrushes(resources);
         ForceVisualRefresh(this);
-        _titleBarMover?.SetAccent(hex);
         ApplyWindowCaptionColor();
     }
 
@@ -2857,45 +2876,7 @@ public partial class MainWindow : Window
             w.IsSelected = !string.IsNullOrWhiteSpace(active)
                 && string.Equals(w.FullPath, active, StringComparison.OrdinalIgnoreCase);
         }
-        UpdateCurrentWallpaperCard();
-    }
-
-    /// <summary>Remplit la card "Fond d'écran actuel" avec l'aperçu du profil sélectionné.</summary>
-    private void UpdateCurrentWallpaperCard()
-    {
-        if (_selected is null)
-        {
-            CurrentWallpaperImage.Source = null;
-            CurrentWallpaperName.Text = Loc.Get("Common_NoneProfile");
-            CurrentWallpaperInfo.Text = "";
-            return;
-        }
-
-        string? path = _selected.WallpaperPath;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-        {
-            CurrentWallpaperImage.Source = null;
-            CurrentWallpaperName.Text = Loc.Get("Common_NoneWallpaper");
-            CurrentWallpaperInfo.Text = Loc.Get("Wallpaper_NoneForProfile");
-            return;
-        }
-
-        try
-        {
-            // Aperçu 260×147 DIP : miniature décodée à 520 px (cache WallpaperThumbs)
-            // au lieu du JPEG plein format.
-            var bmp = WallpaperThumbs.GetOrCreate(path, 520);
-            if (bmp == null) throw new InvalidDataException("Décodage impossible");
-            CurrentWallpaperImage.Source = bmp;
-            CurrentWallpaperName.Text = WallpaperItem.TruncateTitle(Path.GetFileName(path));
-            CurrentWallpaperInfo.Text = path;
-        }
-        catch
-        {
-            CurrentWallpaperImage.Source = null;
-            CurrentWallpaperName.Text = Loc.Get("Common_Error");
-            CurrentWallpaperInfo.Text = Loc.Get("Wallpaper_PreviewFailed");
-        }
+        RefreshDesktopPreview();
     }
 
     /// <summary>
@@ -3105,9 +3086,8 @@ public partial class MainWindow : Window
         string folderDetail = (folder ?? Loc.Get("Common_Unreadable")) +
             (_folders.IsOneDriveManaged() ? Loc.Get("Feature_OneDriveSuffix") : "");
 
-        string titleBarState = GetTitleBarMoverMeta() ? "actif" : "inactif";
         string taskbarState = _activeTaskbarSettings.Enabled ? "active" : "inactive";
-        string uiDetail = $"Barre des tâches : {taskbarState} • Bouton barre de titre : {titleBarState}";
+        string uiDetail = $"Barre des tâches : {taskbarState}";
 
         var proc = System.Diagnostics.Process.GetCurrentProcess();
         double memoryMb = proc.WorkingSet64 / (1024.0 * 1024.0);
@@ -3141,7 +3121,7 @@ public partial class MainWindow : Window
     private void SyncSettingsOverlay()
     {
         string accent = _store.GetMeta("ui.accent") ?? App.Options?.Ui.Accent ?? "#6366F1";
-        SettingsOverlay.SyncState(_currentTheme, accent, _currentBundle, Loc.Current, GetTitleBarMoverMeta());
+        SettingsOverlay.SyncState(_currentTheme, accent, _currentBundle, Loc.Current);
     }
 
     // ---------- Exposés publics pour le SlideOverPanel ----------
@@ -3178,27 +3158,6 @@ public partial class MainWindow : Window
     public void SetLanguageMeta(string code)
     {
         _store.SetMeta("ui.language", code);
-    }
-
-    public void SetTitleBarMoverMeta(bool enabled)
-    {
-        _store.SetMeta("ui.titleBarMover", enabled ? "1" : "0");
-        _store.Audit("ui.titleBarMover", JsonSerializer.Serialize(new { enabled }));
-    }
-
-    public bool GetTitleBarMoverMeta()
-    {
-        return (_store.GetMeta("ui.titleBarMover") ?? "1") != "0";
-    }
-
-    public void StartTitleBarMoverPublic()
-    {
-        StartTitleBarMover();
-    }
-
-    public void StopTitleBarMoverPublic()
-    {
-        StopTitleBarMover();
     }
 
     public void RefreshStatePublic()

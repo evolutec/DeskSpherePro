@@ -1,0 +1,63 @@
+<UserControl x:Class="DeskSphere.App.DesktopPreviewControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch">
+    <Border CornerRadius="12"
+            BorderBrush="{DynamicResource DsBorder}"
+            BorderThickness="2"
+            Background="#0D0F14"
+            ClipToBounds="True">
+        <Viewbox Stretch="Uniform">
+            <Grid x:Name="ScreenCanvas"
+                  Width="1920"
+                  Height="1080"
+                  Background="#11131A"
+                  ClipToBounds="True">
+
+                <!-- 1. Fond d'écran (cliquable sur toute la surface) -->
+                <Grid x:Name="WallpaperLayer"
+                      Cursor="Hand"
+                      Background="Transparent"
+                      MouseLeftButtonUp="WallpaperLayer_MouseLeftButtonUp">
+                    <Image x:Name="PreviewWallpaperImage"
+                           Stretch="UniformToFill" />
+                    <Border x:Name="WallpaperSelectionRing"
+                            BorderBrush="{DynamicResource DsAccent}"
+                            BorderThickness="6"
+                            Visibility="Collapsed"
+                            IsHitTestVisible="False" />
+                </Grid>
+
+                <!-- 2. Icônes du bureau (fond null pour laisser passer les clics vers le fond d'écran) -->
+                <Canvas x:Name="IconsLayer"
+                        Background="{x:Null}" />
+
+                <Border x:Name="IconsSelectionRing"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Margin="18"
+                        CornerRadius="12"
+                        BorderBrush="{DynamicResource DsAccent}"
+                        BorderThickness="4"
+                        Background="#18000000"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False" />
+
+                <!-- 3. Barre des tâches (cliquable) -->
+                <Grid x:Name="TaskbarHost"
+                      IsHitTestVisible="True"
+                      Cursor="Hand"
+                      MouseLeftButtonUp="TaskbarHost_MouseLeftButtonUp">
+                    <Border x:Name="PreviewTaskbarBorder"
+                            SnapsToDevicePixels="True">
+                        <Grid x:Name="PreviewTaskbarInner">
+                            <!-- Contenu généré dynamiquement selon Position / Alignment / Shape -->
+                        </Grid>
+                    </Border>
+                </Grid>
+
+            </Grid>
+        </Viewbox>
+    </Border>
+</UserControl>

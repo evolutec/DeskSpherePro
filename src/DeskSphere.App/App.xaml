@@ -1,6 +1,7 @@
 <Application x:Class="DeskSphere.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:DeskSphere.App"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
         <!-- ================= PALETTE MODERNE ================= -->
@@ -38,6 +39,9 @@
 
         <!-- ================= TYPOGRAPHIE ================= -->
         <FontFamily x:Key="DsFont">Segoe UI, system-ui, -apple-system, sans-serif</FontFamily>
+
+        <!-- ================= CONVERTERS ================= -->
+        <local:SliderTrackFillConverter x:Key="SliderTrackFillConverter" />
 
         <!-- ================= TEXTBLOCK ================= -->
         <Style TargetType="{x:Type TextBlock}" x:Key="Ds.Text.Body">
@@ -314,6 +318,44 @@
             <Setter Property="Padding" Value="10,8" />
             <Setter Property="Margin" Value="0,0,8,0" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ComboBoxItem">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderBrush" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Padding" Value="10,8" />
+                        <Setter Property="Foreground" Value="{DynamicResource DsForeground}" />
+                        <Setter Property="SnapsToDevicePixels" Value="True" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ComboBoxItem">
+                                    <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource DsAccent}" />
+                                            <Setter TargetName="border" Property="BorderThickness" Value="1" />
+                                            <Setter Property="Foreground" Value="{DynamicResource DsAccent}" />
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="border" Property="Background" Value="{DynamicResource DsAccentSoft}" />
+                                            <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource DsAccent}" />
+                                            <Setter TargetName="border" Property="BorderThickness" Value="1" />
+                                            <Setter Property="Foreground" Value="{DynamicResource DsAccent}" />
+                                            <Setter Property="FontWeight" Value="Medium" />
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Foreground" Value="{DynamicResource DsMuted}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBox">
@@ -321,7 +363,22 @@
                             <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" />
                             <ToggleButton x:Name="toggleButton" Background="Transparent" BorderBrush="Transparent" BorderThickness="0"
                                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Focusable="False" ClickMode="Press"
-                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" />
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Style>
+                                    <Style TargetType="ToggleButton">
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                        <Setter Property="BorderThickness" Value="0" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ToggleButton.Style>
+                            </ToggleButton>
                             <ContentPresenter x:Name="contentPresenter" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False" />
                             <Path x:Name="arrow" Data="M 0 0 L 4 4 L 8 0 Z" Fill="{DynamicResource DsMuted}" Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" IsHitTestVisible="False" />
                             <Popup x:Name="PART_Popup" AllowsTransparency="True" PopupAnimation="Slide" Placement="Bottom"
@@ -340,7 +397,8 @@
                                 <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource DsAccent}" />
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource DsBorderHover}" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource DsAccent}" />
+                                <Setter TargetName="border" Property="Background" Value="{DynamicResource DsPanel}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -384,22 +442,85 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="4">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
-                                <Track x:Name="PART_Track" Grid.Row="1">
-                                    <Track.Thumb>
-                                        <Thumb x:Name="Thumb" Background="{DynamicResource DsAccent}" BorderBrush="{DynamicResource DsAccent}" Width="14" Height="14" />
-                                    </Track.Thumb>
-                                </Track>
-                            </Grid>
-                        </Border>
+                        <Grid Height="24">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <!-- Track background -->
+                            <Border x:Name="TrackBackground" Grid.Row="1" Height="4" VerticalAlignment="Center"
+                                    Background="{DynamicResource DsBorder}" CornerRadius="2" Margin="8,0" />
+                            <!-- Filled track -->
+                            <Border x:Name="TrackFill" Grid.Row="1" Height="4" VerticalAlignment="Center"
+                                    Background="{DynamicResource DsAccent}" CornerRadius="2" Margin="8,0"
+                                    HorizontalAlignment="Left">
+                                <Border.Width>
+                                    <MultiBinding Converter="{StaticResource SliderTrackFillConverter}">
+                                        <Binding Path="Value" RelativeSource="{RelativeSource TemplatedParent}" />
+                                        <Binding Path="Minimum" RelativeSource="{RelativeSource TemplatedParent}" />
+                                        <Binding Path="Maximum" RelativeSource="{RelativeSource TemplatedParent}" />
+                                        <Binding Path="ActualWidth" ElementName="TrackBackground" />
+                                    </MultiBinding>
+                                </Border.Width>
+                            </Border>
+                            <Track x:Name="PART_Track" Grid.Row="1">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Background="Transparent" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Background="Transparent" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb x:Name="Thumb" Width="20" Height="20">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse x:Name="ThumbEllipse" Fill="{DynamicResource DsAccent}" Stroke="{DynamicResource DsAccentForeground}" StrokeThickness="3" />
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbEllipse" Property="Fill" Value="{DynamicResource DsAccentHover}" />
+                                                        <Setter TargetName="ThumbEllipse" Property="RenderTransform">
+                                                            <Setter.Value>
+                                                                <ScaleTransform ScaleX="1.2" ScaleY="1.2" />
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                        <Setter TargetName="ThumbEllipse" Property="RenderTransformOrigin" Value="0.5,0.5" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="ThumbEllipse" Property="Fill" Value="{DynamicResource DsAccentActive}" />
+                                                        <Setter TargetName="ThumbEllipse" Property="RenderTransform">
+                                                            <Setter.Value>
+                                                                <ScaleTransform ScaleX="1.3" ScaleY="1.3" />
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                        <Setter TargetName="ThumbEllipse" Property="RenderTransformOrigin" Value="0.5,0.5" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Thumb" Property="Background" Value="{DynamicResource DsAccentHover}" />
+                                <Setter TargetName="TrackBackground" Property="Background" Value="{DynamicResource DsBorderHover}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="TrackBackground" Property="Opacity" Value="0.5" />
+                                <Setter TargetName="TrackFill" Property="Opacity" Value="0.5" />
+                                <Setter TargetName="Thumb" Property="Opacity" Value="0.5" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -520,7 +641,7 @@
 
                             <!-- Piste segmentée moderne : les onglets vivent dans un rail arrondi unique,
                                  l'onglet actif est une pastille accent (fondu animé, voir Ds.Tab.Modern). -->
-                            <Border Grid.Row="0" HorizontalAlignment="Left" Margin="0,0,0,16"
+                            <Border Grid.Row="0" HorizontalAlignment="Center" Margin="0,0,0,16"
                                     Background="{DynamicResource DsSurface}" BorderBrush="{DynamicResource DsBorder}" BorderThickness="1"
                                     CornerRadius="12" Padding="4">
                                 <TabPanel x:Name="tabPanel" IsItemsHost="True" />

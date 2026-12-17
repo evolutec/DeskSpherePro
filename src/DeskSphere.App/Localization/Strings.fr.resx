@@ -223,7 +223,7 @@
   <data name="Status_WallpaperAppliedToProfileFormat" xml:space="preserve"><value>Fond d'écran appliqué au profil « {0} » : {1}</value></data>
   <data name="Status_WallpaperSelectedNoProfileFormat" xml:space="preserve"><value>Fond d'écran sélectionné : {0} (aucun profil sélectionné)</value></data>
   <data name="Tab_Taskbar" xml:space="preserve"><value>Barre des tâches</value></data>
-  <data name="Taskbar_SettingsIntro" xml:space="preserve"><value>Barre des tâches DeskSphere : position, forme, couleur et transparence. Les changements s'appliquent immédiatement sur l'écran principal.</value></data>
+  <data name="Taskbar_SettingsIntro" xml:space="preserve"><value>Barre des tâches</value></data>
   <data name="Taskbar_ProfileNoteFormat" xml:space="preserve"><value>Réglages de la barre du profil sélectionné : « {0} ». Chaque profil a sa propre barre (position, forme, épaisseur, hauteur écran, longueur, ordre et emplacement des icônes), sauvegardée immédiatement dans son fichier ; elle s’affiche quand le profil devient actif.</value></data>
   <data name="Taskbar_ProfileActiveFormat" xml:space="preserve"><value>À l’écran : barre du profil actif « {0} ».</value></data>
   <data name="Taskbar_ProfileGlobal" xml:space="preserve"><value>réglages globaux (aucun profil actif)</value></data>
@@ -244,6 +244,9 @@
   <data name="Taskbar_Opacity" xml:space="preserve"><value>Opacité</value></data>
   <data name="Taskbar_AccentColor" xml:space="preserve"><value>Couleur de fond</value></data>
   <data name="Taskbar_NotePrimary" xml:space="preserve"><value>Phase 2 : écran principal uniquement, avec zone de travail réservée. La barre Windows reste affichée en dessous pour l'instant ; l'installateur la désactivera (et la restaurera à la désinstallation) dans une phase ultérieure.</value></data>
+  <data name="Taskbar_TabAppearance" xml:space="preserve"><value>Apparence</value></data>
+  <data name="Taskbar_TabTray" xml:space="preserve"><value>Zone de notification</value></data>
+  <data name="Taskbar_TabIcons" xml:space="preserve"><value>Icônes</value></data>
   <data name="Taskbar_TaskViewTooltip" xml:space="preserve"><value>Affichage des tâches (bureaux virtuels)</value></data>
   <data name="Taskbar_Phase4Heading" xml:space="preserve"><value>Disposition, écrans et boutons système</value></data>
   <data name="Taskbar_Alignment" xml:space="preserve"><value>Alignement des icônes</value></data>

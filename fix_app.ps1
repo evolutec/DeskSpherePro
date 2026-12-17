@@ -1,0 +1,3 @@
+$content = [IO.File]::ReadAllText('c:\Users\evolu\Documents\Github-repo\DeskSpherePro\src\DeskSphere.App\App.xaml')
+$content = $content -replace 'xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"[\r\n]+              StartupUri=', 'xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"`r`n              xmlns:local="clr-namespace:DeskSphere.App"`r`n              StartupUri='
+[IO.File]::WriteAllText('c:\Users\evolu\Documents\Github-repo\DeskSpherePro\src\DeskSphere.App\App.xaml', $content)

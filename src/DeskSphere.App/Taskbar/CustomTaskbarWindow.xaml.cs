@@ -646,8 +646,9 @@ public partial class CustomTaskbarWindow : Window
 
     /// <summary>
     /// Placement libre (Custom) : chaque icône reçoit sa position ABSOLUE dans le
-    /// Canvas (X le long de la barre depuis son début, Y centré + décalage).
+    /// Canvas (X le long de la barre depuis son début, Y forcé au centrage vertical).
     /// Sans placement enregistré, l'icône suit le curseur de flux (ordre actuel).
+    /// GARDE-FOU : placements invalides (hors cadre, chevauchement) sont ignorés.
     /// </summary>
     private void BuildFreePlacement(List<IconDescriptor> ordered, bool horizontal)
     {
@@ -670,28 +671,39 @@ public partial class CustomTaskbarWindow : Window
             // Placement sur grille : chaque icône occupe une case, pas de chevauchement.
             var placement = FindPlacement(descriptor.Token);
             double gridX = placement?.X ?? (cellIndex * cellSize);
-            // Snap à la case la plus proche si pas de placement enregistré.
-            if (placement is null)
+            // GARDE-FOU : valider le placement enregistré (snap + anti-chevauchement).
+            // Si le placement est invalide (hors cadre, case occupée), on le traite comme non enregistré.
+            bool placementValid = placement is not null;
+            if (placementValid)
             {
+                int snappedIdx = (int)Math.Round(gridX / cellSize);
+                snappedIdx = Math.Clamp(snappedIdx, 0, maxCells - 1);
+                gridX = snappedIdx * cellSize;
+                // Si la case est déjà prise par une autre icône, invalider ce placement.
+                if (_gridOccupied.ContainsKey(snappedIdx))
+                    placementValid = false;
+            }
+            if (!placementValid)
+            {
+                // Placement auto : trouver la prochaine case libre.
                 int idx = cellIndex % maxCells;
-                while (_gridOccupied.ContainsKey(idx) && cellIndex < maxCells + ordered.Count)
+                int attempts = 0;
+                while (_gridOccupied.ContainsKey(idx) && attempts < maxCells + ordered.Count)
                 {
                     cellIndex++;
                     idx = cellIndex % maxCells;
+                    attempts++;
                 }
                 gridX = idx * cellSize;
                 _gridOccupied[idx] = descriptor.Token;
             }
             else
             {
-                // Placement enregistré : snap à la grille pour éviter le hors-cadre.
-                int snappedIdx = (int)Math.Round(gridX / cellSize);
-                snappedIdx = Math.Clamp(snappedIdx, 0, maxCells - 1);
-                gridX = snappedIdx * cellSize;
-                _gridOccupied[snappedIdx] = descriptor.Token;
+                _gridOccupied[(int)Math.Round(gridX / cellSize)] = descriptor.Token;
             }
             double along = Math.Max(0, gridX);
-            double cross = Math.Max(0, centeredCross + (placement?.Y ?? 0));
+            // FORCER le centrage vertical : ignorer Y enregistré, toujours centré.
+            double cross = centeredCross;
             if (horizontal)
             {
                 Canvas.SetLeft(button, along);
@@ -1011,7 +1023,12 @@ public partial class CustomTaskbarWindow : Window
             if (draggedToken is not null) _gridOccupied[finalCell] = draggedToken;
 
             double along = finalCell * cellSize;
-            double cross = Math.Clamp(rawCross, 0, Math.Max(0, canvasCross - _iconSize));
+            // FORCER le centrage vertical pendant le drag : l'icône reste centrée,
+            // seul l'axe horizontal suit le curseur (snap grille).
+            double centeredCross = canvasCross > 0
+                ? Math.Max(0, (canvasCross - _iconSize) / 2)
+                : Math.Max(0, (_settings.EffectiveHeightDip - _iconSize) / 2);
+            double cross = centeredCross;
             if (horizontal)
             {
                 Canvas.SetLeft(_dragButton, along);
@@ -1231,7 +1248,7 @@ public partial class CustomTaskbarWindow : Window
     /// <summary>
     /// Mémorise la position libre d'une icône (alignement Custom) : position
     /// ABSOLUE actuelle du bouton dans le Canvas (X le long de la barre depuis
-    /// son début, Y par rapport au centrage dans l'épaisseur).
+    /// son début, Y forcé à 0 = centré verticalement).
     /// </summary>
     private void PersistPlacement(string token, Button button)
     {
@@ -1249,10 +1266,6 @@ public partial class CustomTaskbarWindow : Window
             }
             catch { return; }
         }
-        double canvasCross = horizontal ? _iconsCanvas.ActualHeight : _iconsCanvas.ActualWidth;
-        double centeredCross = canvasCross > 0
-            ? Math.Max(0, (canvasCross - _iconSize) / 2)
-            : Math.Max(0, (_settings.EffectiveHeightDip - _iconSize) / 2);
 
         _settings.IconPlacements ??= new List<IconPlacement>();
         var placement = _settings.IconPlacements.FirstOrDefault(p =>
@@ -1263,8 +1276,9 @@ public partial class CustomTaskbarWindow : Window
             _settings.IconPlacements.Add(placement);
         }
         placement.X = Math.Clamp(horizontal ? left : top, 0, 10000);
-        placement.Y = Math.Clamp((horizontal ? top : left) - centeredCross, -200, 200);
-        FileLog.Write("taskbar", $"Placement libre : {token} X={placement.X:0} Y={placement.Y:0}");
+        // FORCER Y = 0 (centré verticalement) : l'utilisateur ne positionne que l'axe horizontal.
+        placement.Y = 0;
+        FileLog.Write("taskbar", $"Placement libre : {token} X={placement.X:0} Y={placement.Y:0} (centré forcé)");
 
         try { PinnedAppsChanged?.Invoke(); }
         catch (Exception ex) { FileLog.Write("taskbar", $"Persistance du placement échouée : {ex.Message}"); }

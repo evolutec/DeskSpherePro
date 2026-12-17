@@ -105,28 +105,51 @@
                 <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Style="{StaticResource Ds.Text.Body}"
                            Foreground="{DynamicResource DsMuted}" Margin="0,16,0,0" Text="{loc:Loc Status_Ready}" FontSize="12" />
 
-                <!-- Onglets modernes (remplissent l'espace restant) -->
-                <TabControl x:Name="MainTabs" SelectionChanged="MainTabs_SelectionChanged"
-                            Style="{StaticResource Ds.Tabs.Modern}">
-<!-- Onglet : Icônes -->
-                    <TabItem x:Name="IconsTabItem" Header="{loc:Loc Tab_Icons}" Style="{StaticResource Ds.Tab.Modern}">
-                        <ScrollViewer x:Name="IconsScrollViewer" VerticalScrollBarVisibility="Hidden" Padding="0,0,12,0">
+                <!-- Affichage unifié : aperçu interactif du bureau en haut + menu contextuel dessous -->
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Haut : aperçu fidèle du bureau sélectionné (1/2 hauteur) -->
+                    <Border Grid.Row="0" Margin="0,0,0,8" Background="Transparent">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <TextBlock Text="Cliquez sur le fond d'écran, les icônes ou la barre des tâches pour personnaliser"
+                                           DockPanel.Dock="Right"
+                                           Style="{StaticResource Ds.Text.Body}"
+                                           Foreground="{DynamicResource DsMuted}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
+                                <TextBlock x:Name="PreviewProfileTitle"
+                                           Text="Aperçu du bureau"
+                                           Style="{StaticResource Ds.Text.Heading}"
+                                           FontSize="18"
+                                           VerticalAlignment="Center" />
+                            </DockPanel>
+                            <local:DesktopPreviewControl x:Name="DesktopPreview" VerticalAlignment="Stretch" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Bas : menu contextuel remplaçable selon l'élément cliqué -->
+                    <Grid Grid.Row="1">
+                        <!-- Menu 1 : Icônes -->
+                        <ScrollViewer x:Name="IconsMenuPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden" Padding="0,0,8,0">
                             <StackPanel Margin="0">
                                 <!-- Card : actions et info du profil -->
                                 <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16" Padding="20">
                                     <StackPanel>
+                                        <TextBlock Text="{loc:Loc Tab_Icons}" Style="{StaticResource Ds.Text.Heading}" FontSize="18" Margin="0,0,0,8" />
                                         <TextBlock Text="{loc:Loc Icons_Intro}"
-                                                   Style="{StaticResource Ds.Text.Subheading}" FontSize="15" Margin="0,0,0,14" />
+                                                   Style="{StaticResource Ds.Text.Subheading}" FontSize="13.5" Margin="0,0,0,14" TextWrapping="Wrap" />
 
-                                        <WrapPanel Margin="0,0,0,14">
+                                        <WrapPanel Margin="0,0,0,0">
                                             <Button Content="{loc:Loc Icons_Scan}" Click="ScanIconsCatalog_Click"
                                                     Style="{StaticResource Ds.Button.Secondary}" Padding="12,8" />
                                             <TextBlock x:Name="IconCatalogStatus" Foreground="{DynamicResource DsMuted}"
                                                        VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" />
                                         </WrapPanel>
-
-                                        <TextBlock x:Name="IconProfileInfo" Style="{StaticResource Ds.Text.Body}"
-                                                   Foreground="{DynamicResource DsForeground}" Margin="0,0,0,0" FontSize="12.5" />
                                     </StackPanel>
                                 </Border>
 
@@ -144,15 +167,15 @@
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
                                                 <Border Background="{DynamicResource DsSurface}" CornerRadius="10"
-                                                        Width="118" Padding="10,12" Margin="0,0,10,10"
+                                                        Width="112" Padding="8,10" Margin="0,0,8,8"
                                                         BorderBrush="{DynamicResource DsBorder}" BorderThickness="1"
                                                         ToolTip="{Binding FullDisplayName}">
                                                     <Grid>
                                                         <StackPanel HorizontalAlignment="Center">
-                                                            <Image Source="{Binding Icon}" Width="40" Height="40"
-                                                                   Stretch="Uniform" HorizontalAlignment="Center" Margin="0,0,0,8" />
+                                                            <Image Source="{Binding Icon}" Width="36" Height="36"
+                                                                   Stretch="Uniform" HorizontalAlignment="Center" Margin="0,0,0,6" />
                                                             <TextBlock Text="{Binding DisplayName}" HorizontalAlignment="Center"
-                                                                       FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                                                       FontSize="11" TextTrimming="CharacterEllipsis" />
                                                         </StackPanel>
                                                         <CheckBox IsChecked="{Binding Visible, Mode=TwoWay}"
                                                                   IsEnabled="{Binding CanToggle}"
@@ -167,214 +190,243 @@
                                 </Border>
                             </StackPanel>
                         </ScrollViewer>
-                    </TabItem>
 
-                    <!-- Onglet : Barre des tâches custom (phase 2) -->
-                    <TabItem x:Name="CustomTaskbarTabItem" Header="{loc:Loc Tab_Taskbar}" Style="{StaticResource Ds.Tab.Modern}">
-                        <ScrollViewer VerticalScrollBarVisibility="Hidden" Padding="0,0,12,0">
+                        <!-- Menu 2 : Barre des tâches -->
+                        <ScrollViewer x:Name="TaskbarMenuPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Hidden" Padding="0,0,8,0">
                             <StackPanel Margin="0">
-                                <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16" Padding="20">
+                                <!-- Titre + Onglets de catégorie -->
+                                <DockPanel Margin="0,0,0,16">
+                                    <TextBlock Text="{loc:Loc Taskbar_SettingsIntro}"
+                                               Style="{StaticResource Ds.Text.Heading}" FontSize="18" VerticalAlignment="Center" />
+                                    <TabControl x:Name="TaskbarTabControl" DockPanel.Dock="Right"
+                                                Style="{StaticResource Ds.Tabs.Modern}"
+                                                SelectionChanged="TaskbarTabControl_SelectionChanged"
+                                                Margin="0,-4,0,0">
+                                        <TabItem Header="{loc:Loc Taskbar_TabAppearance}" Style="{StaticResource Ds.Tab.Modern}" />
+                                        <TabItem Header="{loc:Loc Taskbar_TabTray}" Style="{StaticResource Ds.Tab.Modern}" />
+                                        <TabItem Header="{loc:Loc Taskbar_TabIcons}" Style="{StaticResource Ds.Tab.Modern}" />
+                                    </TabControl>
+                                </DockPanel>
+
+                                <!-- Contenu des onglets -->
+                                <Grid x:Name="TaskbarTabContent">
+
+                                    <!-- Onglet 1 : Apparence -->
+                                    <ScrollViewer x:Name="TaskbarTabAppearance" Visibility="Visible" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
+                                        <StackPanel Margin="0">
+                                            <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16" Padding="20">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <!-- Colonne gauche : Position, Forme, Taille -->
+                                                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                                        <CheckBox x:Name="TaskbarEnabledCheck" Content="{loc:Loc Taskbar_EnableCustom}"
+                                                                  Style="{StaticResource Ds.Input.Check}" Margin="0,0,0,8"
+                                                                  Checked="TaskbarEnabledCheck_Changed" Unchecked="TaskbarEnabledCheck_Changed" />
+
+                                                        <CheckBox x:Name="TaskbarAutoHideCheck" Content="{loc:Loc Taskbar_AutoHide}"
+                                                                  Style="{StaticResource Ds.Input.Check}" Margin="0,0,0,14"
+                                                                  Checked="TaskbarAutoHideCheck_Changed" Unchecked="TaskbarAutoHideCheck_Changed" />
+
+                                                        <TextBlock Text="{loc:Loc Taskbar_Position}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <ComboBox x:Name="TaskbarPositionCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
+                                                                  SelectionChanged="TaskbarPositionCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosBottom}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosTop}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosLeft}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosRight}" />
+                                                        </ComboBox>
+
+                                                        <TextBlock Text="{loc:Loc Taskbar_Shape}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <ComboBox x:Name="TaskbarShapeCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
+                                                                  SelectionChanged="TaskbarShapeCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeWin11}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapePill}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeClassic}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeParallelepiped}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock2}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock3}" />
+                                                        </ComboBox>
+
+                                                        <TextBlock Text="{loc:Loc Taskbar_Thickness}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <ComboBox x:Name="TaskbarThicknessCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
+                                                                  SelectionChanged="TaskbarThicknessCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="36 DIP" />
+                                                            <ComboBoxItem Content="44 DIP" />
+                                                            <ComboBoxItem Content="56 DIP" />
+                                                            <ComboBoxItem Content="72 DIP" />
+                                                            <ComboBoxItem Content="88 DIP" />
+                                                            <ComboBoxItem Content="104 DIP" />
+                                                        </ComboBox>
+
+                                                        <TextBlock Text="{loc:Loc Taskbar_Height}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <ComboBox x:Name="TaskbarHeightCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,6"
+                                                                  SelectionChanged="TaskbarHeightCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="36 DIP" />
+                                                            <ComboBoxItem Content="44 DIP" />
+                                                            <ComboBoxItem Content="56 DIP" />
+                                                            <ComboBoxItem Content="72 DIP" />
+                                                            <ComboBoxItem Content="88 DIP" />
+                                                            <ComboBoxItem Content="104 DIP" />
+                                                        </ComboBox>
+                                                        <TextBlock Text="{loc:Loc Taskbar_HeightNote}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                                                   Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
+
+                                                        <TextBlock Text="{loc:Loc Taskbar_Length}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <ComboBox x:Name="TaskbarLengthCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
+                                                                  SelectionChanged="TaskbarLengthCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="50 %" />
+                                                            <ComboBoxItem Content="65 %" />
+                                                            <ComboBoxItem Content="75 %" />
+                                                            <ComboBoxItem Content="85 %" />
+                                                            <ComboBoxItem Content="100 %" />
+                                                        </ComboBox>
+                                                    </StackPanel>
+
+                                                    <!-- Colonne droite : Couleur, Opacité -->
+                                                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                                        <TextBlock Text="{loc:Loc Taskbar_AccentColor}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <WrapPanel x:Name="TaskbarColorPanel" Margin="0,0,0,14" />
+
+                                                        <TextBlock Text="{loc:Loc Taskbar_Opacity}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <ComboBox x:Name="TaskbarOpacityCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
+                                                                  SelectionChanged="TaskbarOpacityCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="50 %" />
+                                                            <ComboBoxItem Content="70 %" />
+                                                            <ComboBoxItem Content="85 %" />
+                                                            <ComboBoxItem Content="100 %" />
+                                                        </ComboBox>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </StackPanel>
+                                    </ScrollViewer>
+
+                                    <!-- Onglet 2 : Zone de notification -->
+                                    <ScrollViewer x:Name="TaskbarTabTray" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
+                                        <StackPanel Margin="0">
+                                            <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16" Padding="20">
+                                                <StackPanel>
+                                                    <CheckBox x:Name="TaskbarShowOnAllMonitorsCheck" Content="{loc:Loc Taskbar_ShowOnAllMonitors}"
+                                                              Style="{StaticResource Ds.Input.Check}" Margin="0,0,0,8"
+                                                              Checked="TaskbarShowOnAllMonitorsCheck_Changed" Unchecked="TaskbarShowOnAllMonitorsCheck_Changed" />
+
+                                                    <TextBlock Text="{loc:Loc Taskbar_NativeTaskbar}" Style="{StaticResource Ds.Text.Label}" />
+                                                    <ComboBox x:Name="TaskbarNativeCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,6"
+                                                              SelectionChanged="TaskbarNativeCombo_SelectionChanged">
+                                                        <ComboBoxItem Content="{loc:Loc Taskbar_NativeVisible}" />
+                                                        <ComboBoxItem Content="{loc:Loc Taskbar_NativeHidden}" />
+                                                        <ComboBoxItem Content="{loc:Loc Taskbar_NativeHiddenWhenMaximized}" />
+                                                    </ComboBox>
+                                                    <TextBlock Text="{loc:Loc Taskbar_NativeNote}" TextWrapping="Wrap" Margin="0,0,0,10"
+                                                               Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
+
+                                                    <TextBlock Text="{loc:Loc Taskbar_SystemButtons}" Style="{StaticResource Ds.Text.Label}" />
+                                                    <WrapPanel Margin="0,0,0,10">
+                                                        <CheckBox x:Name="TaskbarShowWindowsButtonCheck" Content="{loc:Loc Taskbar_ShowWindowsButton}"
+                                                                  Style="{StaticResource Ds.Input.Check}" Margin="0,0,8,0"
+                                                                  Checked="TaskbarShowWindowsButtonCheck_Changed" Unchecked="TaskbarShowWindowsButtonCheck_Changed" />
+                                                        <CheckBox x:Name="TaskbarShowTaskViewCheck" Content="{loc:Loc Taskbar_ShowTaskViewButton}"
+                                                                  Style="{StaticResource Ds.Input.Check}" Margin="0,0,8,0"
+                                                                  Checked="TaskbarShowTaskViewCheck_Changed" Unchecked="TaskbarShowTaskViewCheck_Changed" />
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </ScrollViewer>
+
+                                    <!-- Onglet 3 : Icônes -->
+                                    <ScrollViewer x:Name="TaskbarTabIcons" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
+                                        <StackPanel Margin="0">
+                                            <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16" Padding="20">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <!-- Colonne gauche : Alignement, Espacement -->
+                                                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                                        <TextBlock Text="{loc:Loc Taskbar_Alignment}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <ComboBox x:Name="TaskbarAlignmentCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
+                                                                  SelectionChanged="TaskbarAlignmentCombo_SelectionChanged">
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignLeft}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignCenter}" />
+                                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignCustom}" />
+                                                        </ComboBox>
+                                                        <TextBlock Text="{loc:Loc Taskbar_CustomHint}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                                                   Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
+
+                                                        <TextBlock Text="{loc:Loc Taskbar_IconSpacing}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <Slider x:Name="TaskbarIconSpacingSlider" Style="{StaticResource Ds.Input.Slider}"
+                                                                Minimum="0" Maximum="32" TickFrequency="1" IsSnapToTickEnabled="True"
+                                                                ValueChanged="TaskbarIconSpacingSlider_ValueChanged" />
+                                                        <TextBlock x:Name="TaskbarIconSpacingValue" Text="8 DIP" Foreground="{DynamicResource DsMuted}" FontSize="11.5" Margin="0,0,0,12" />
+                                                    </StackPanel>
+
+                                                    <!-- Colonne droite : Épinglages -->
+                                                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                                                        <TextBlock Text="{loc:Loc Taskbar_PinnedHeading}" Style="{StaticResource Ds.Text.Label}" />
+                                                        <StackPanel x:Name="TaskbarPinnedPanel" Margin="0,0,0,10" />
+                                                        <WrapPanel Margin="0,0,0,6">
+                                                            <Button Content="{loc:Loc Taskbar_AddPinned}" Click="AddTaskbarPinned_Click"
+                                                                    Style="{StaticResource Ds.Button.Secondary}" Padding="12,8" />
+                                                            <TextBlock x:Name="TaskbarPinnedStatus" Foreground="{DynamicResource DsMuted}"
+                                                                       VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" />
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </StackPanel>
+                                    </ScrollViewer>
+
+                                </Grid>
+
+                                <!-- Notes finales (toujours visibles) -->
+                                <Border Style="{StaticResource Ds.Card}" Margin="0,16,0,0" Padding="16" Background="{DynamicResource DsSurface}">
                                     <StackPanel>
-                                        <TextBlock Text="{loc:Loc Taskbar_SettingsIntro}"
-                                                   Style="{StaticResource Ds.Text.Subheading}" FontSize="15" Margin="0,0,0,14" TextWrapping="Wrap" />
-
-                                        <TextBlock x:Name="TaskbarProfileNote" TextWrapping="Wrap" Margin="0,0,0,14"
+                                        <TextBlock Text="{loc:Loc Taskbar_NotePhase4}" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
-
-                                        <CheckBox x:Name="TaskbarEnabledCheck" Content="{loc:Loc Taskbar_EnableCustom}"
-                                                  Style="{StaticResource Ds.Input.Check}" Margin="0,0,0,8"
-                                                  Checked="TaskbarEnabledCheck_Changed" Unchecked="TaskbarEnabledCheck_Changed" />
-
-                                        <CheckBox x:Name="TaskbarAutoHideCheck" Content="{loc:Loc Taskbar_AutoHide}"
-                                                  Style="{StaticResource Ds.Input.Check}" Margin="0,0,0,14"
-                                                  Checked="TaskbarAutoHideCheck_Changed" Unchecked="TaskbarAutoHideCheck_Changed" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_Position}" Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarPositionCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
-                                                  SelectionChanged="TaskbarPositionCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosBottom}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosTop}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosLeft}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosRight}" />
-                                        </ComboBox>
-
-                                        <TextBlock Text="{loc:Loc Taskbar_Shape}" Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarShapeCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
-                                                  SelectionChanged="TaskbarShapeCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeWin11}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapePill}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeClassic}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeParallelepiped}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock2}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock3}" />
-                                        </ComboBox>
-
-                                        <TextBlock Text="{loc:Loc Taskbar_Opacity}" Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarOpacityCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
-                                                  SelectionChanged="TaskbarOpacityCombo_SelectionChanged">
-                                            <ComboBoxItem Content="50 %" />
-                                            <ComboBoxItem Content="70 %" />
-                                            <ComboBoxItem Content="85 %" />
-                                            <ComboBoxItem Content="100 %" />
-                                        </ComboBox>
-
-                                        <TextBlock Text="{loc:Loc Taskbar_AccentColor}" Style="{StaticResource Ds.Text.Label}" />
-                                        <WrapPanel x:Name="TaskbarColorPanel" Margin="0,0,0,14" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_PinnedHeading}" Style="{StaticResource Ds.Text.Label}" />
-                                        <StackPanel x:Name="TaskbarPinnedPanel" Margin="0,0,0,10" />
-                                        <WrapPanel Margin="0,0,0,6">
-                                            <Button Content="{loc:Loc Taskbar_AddPinned}" Click="AddTaskbarPinned_Click"
-                                                    Style="{StaticResource Ds.Button.Secondary}" Padding="12,8" />
-                                            <TextBlock x:Name="TaskbarPinnedStatus" Foreground="{DynamicResource DsMuted}"
-                                                       VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" />
-                                        </WrapPanel>
-
-                                        <!-- Phase 4 : alignement, épaisseur, multi-écrans, boutons système -->
-                                        <Border Height="1" Background="{DynamicResource DsBorder}" Margin="0,10,0,14" />
-                                        <TextBlock Text="{loc:Loc Taskbar_Phase4Heading}"
-                                                   Style="{StaticResource Ds.Text.Subheading}" FontSize="15" Margin="0,0,0,14" TextWrapping="Wrap" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_Alignment}" Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarAlignmentCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
-                                                  SelectionChanged="TaskbarAlignmentCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignLeft}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignCenter}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignCustom}" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_CustomHint}" TextWrapping="Wrap" Margin="0,0,0,12"
-                                                   Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_IconSpacing}" Style="{StaticResource Ds.Text.Label}" />
-                                        <Slider x:Name="TaskbarIconSpacingSlider" Style="{StaticResource Ds.Input.Slider}"
-                                                Minimum="0" Maximum="32" TickFrequency="1" IsSnapToTickEnabled="True"
-                                                ValueChanged="TaskbarIconSpacingSlider_ValueChanged" />
-                                        <TextBlock x:Name="TaskbarIconSpacingValue" Text="8 DIP" Foreground="{DynamicResource DsMuted}" FontSize="11.5" Margin="0,0,0,12" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_Thickness}" Style="{StaticResource Ds.Text.Label}" />
-                                        <!-- Ordre = TaskbarThicknessChoices (MainWindow.xaml.cs) : 36, 44, 56, 72, 88, 104 DIP.
-                                             Épaisseur = taille des icônes uniquement ; elle ne rend plus
-                                             la barre plus haute sur l'écran (voir hauteur ci-dessous). -->
-                                        <ComboBox x:Name="TaskbarThicknessCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
-                                                  SelectionChanged="TaskbarThicknessCombo_SelectionChanged">
-                                            <ComboBoxItem Content="36 DIP" />
-                                            <ComboBoxItem Content="44 DIP" />
-                                            <ComboBoxItem Content="56 DIP" />
-                                            <ComboBoxItem Content="72 DIP" />
-                                            <ComboBoxItem Content="88 DIP" />
-                                            <ComboBoxItem Content="104 DIP" />
-                                        </ComboBox>
-
-                                        <TextBlock Text="{loc:Loc Taskbar_Height}" Style="{StaticResource Ds.Text.Label}" />
-                                        <!-- Ordre = TaskbarThicknessChoices : hauteur occupée sur l'écran (zone de travail réservée). -->
-                                        <ComboBox x:Name="TaskbarHeightCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,6"
-                                                  SelectionChanged="TaskbarHeightCombo_SelectionChanged">
-                                            <ComboBoxItem Content="36 DIP" />
-                                            <ComboBoxItem Content="44 DIP" />
-                                            <ComboBoxItem Content="56 DIP" />
-                                            <ComboBoxItem Content="72 DIP" />
-                                            <ComboBoxItem Content="88 DIP" />
-                                            <ComboBoxItem Content="104 DIP" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_HeightNote}" TextWrapping="Wrap" Margin="0,0,0,12"
-                                                   Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_Length}" Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarLengthCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,12"
-                                                  SelectionChanged="TaskbarLengthCombo_SelectionChanged">
-                                            <ComboBoxItem Content="50 %" />
-                                            <ComboBoxItem Content="65 %" />
-                                            <ComboBoxItem Content="75 %" />
-                                            <ComboBoxItem Content="85 %" />
-                                            <ComboBoxItem Content="100 %" />
-                                        </ComboBox>
-
-                                        <CheckBox x:Name="TaskbarShowOnAllMonitorsCheck" Content="{loc:Loc Taskbar_ShowOnAllMonitors}"
-                                                  Style="{StaticResource Ds.Input.Check}" Margin="0,0,0,8"
-                                                  Checked="TaskbarShowOnAllMonitorsCheck_Changed" Unchecked="TaskbarShowOnAllMonitorsCheck_Changed" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_NativeTaskbar}" Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarNativeCombo" Style="{StaticResource Ds.Input.Combo}" Margin="0,0,0,6"
-                                                  SelectionChanged="TaskbarNativeCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_NativeVisible}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_NativeHidden}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_NativeHiddenWhenMaximized}" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_NativeNote}" TextWrapping="Wrap" Margin="0,0,0,10"
-                                                   Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
-
-                                        <TextBlock Text="{loc:Loc Taskbar_SystemButtons}" Style="{StaticResource Ds.Text.Label}" />
-                                        <WrapPanel Margin="0,0,0,10">
-                                            <CheckBox x:Name="TaskbarShowWindowsButtonCheck" Content="{loc:Loc Taskbar_ShowWindowsButton}"
-                                                      Style="{StaticResource Ds.Input.Check}" Margin="0,0,8,0"
-                                                      Checked="TaskbarShowWindowsButtonCheck_Changed" Unchecked="TaskbarShowWindowsButtonCheck_Changed" />
-                                            <CheckBox x:Name="TaskbarShowStartButtonCheck" Content="{loc:Loc Taskbar_ShowStartButton}"
-                                                      Style="{StaticResource Ds.Input.Check}" Margin="0,0,8,0"
-                                                      Checked="TaskbarShowStartButtonCheck_Changed" Unchecked="TaskbarShowStartButtonCheck_Changed" />
-                                            <CheckBox x:Name="TaskbarShowTaskViewCheck" Content="{loc:Loc Taskbar_ShowTaskViewButton}"
-                                                      Style="{StaticResource Ds.Input.Check}" Margin="0,0,8,0"
-                                                      Checked="TaskbarShowTaskViewCheck_Changed" Unchecked="TaskbarShowTaskViewCheck_Changed" />
-                                        </WrapPanel>
-
-                                        <TextBlock Text="{loc:Loc Taskbar_NotePhase4}" TextWrapping="Wrap" Margin="0,0,0,6"
-                                                   Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
-                                        <TextBlock Text="{loc:Loc Taskbar_NotePrimary}" TextWrapping="Wrap"
+                                        <TextBlock Text="{loc:Loc Taskbar_NotePrimary}" TextWrapping="Wrap" Margin="0,6,0,0"
                                                    Foreground="{DynamicResource DsMuted}" FontSize="11.5" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
                         </ScrollViewer>
-                    </TabItem>
 
-
-                    <!-- Onglet : Fonds d'écran -->
-                    <TabItem Header="{loc:Loc Tab_Wallpapers}" Style="{StaticResource Ds.Tab.Modern}">
-                        <ScrollViewer VerticalScrollBarVisibility="Hidden" Padding="0,0,12,0">
+                        <!-- Menu 3 : Fonds d'écran -->
+                        <ScrollViewer x:Name="WallpaperMenuPanel" Visibility="Visible" VerticalScrollBarVisibility="Hidden" Padding="0,0,8,0">
                             <StackPanel Margin="0">
-                                <TextBlock Text="{loc:Loc Tab_Wallpapers}" Style="{StaticResource Ds.Text.Heading}" FontSize="20" Margin="0,0,0,14" />
-                                <TextBlock Text="{loc:Loc Wallpaper_ChooseForProfile}"
-                                           Style="{StaticResource Ds.Text.Subheading}" Margin="0,0,0,22" />
-
-                                <!-- Fond d'écran actuel du profil sélectionné -->
+                                <!-- Catalogue des miniatures -->
                                 <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16" Padding="20">
                                     <StackPanel>
-                                        <TextBlock Text="{loc:Loc Wallpaper_Current}" Style="{StaticResource Ds.Text.Heading}" FontSize="16" Margin="0,0,0,12" />
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Image x:Name="CurrentWallpaperImage" Width="260" Height="147" Stretch="UniformToFill"
-                                                   Margin="0,0,20,0" VerticalAlignment="Top" />
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                <TextBlock x:Name="CurrentWallpaperName" Text="{loc:Loc Common_None}" FontSize="13"
-                                                           Foreground="{DynamicResource DsForeground}" TextWrapping="Wrap" />
-                                                <TextBlock x:Name="CurrentWallpaperInfo" Text="" FontSize="11"
-                                                           Foreground="{DynamicResource DsMuted}" Margin="0,6,0,0" TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Catalogue des miniatures en haut -->
-                                <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16" Padding="20">
-                                    <StackPanel>
-                                        <DockPanel Margin="0,0,0,8">
-                                            <Button DockPanel.Dock="Right" Padding="0" MinWidth="30" MinHeight="30"
+                                        <DockPanel Margin="0,0,0,10">
+                                            <Button x:Name="AddWallpaperButton" DockPanel.Dock="Right"
+                                                    Padding="18,10"
                                                     VerticalAlignment="Center"
-                                                    Style="{StaticResource Ds.Button.Ghost}"
+                                                    Style="{StaticResource Ds.Button.Primary}"
                                                     ToolTip="{loc:Loc Tooltip_AddWallpaper}"
                                                     Click="AddWallpaper_Click"
-                                                    AutomationProperties.Name="Ajouter un fond d'écran">
-                                                <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="13"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    AutomationProperties.Name="{loc:Loc Tooltip_AddWallpaper}"
+                                                    FontSize="14"
+                                                    FontWeight="SemiBold">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                                                               VerticalAlignment="Center" Margin="0,0,10,0" />
+                                                    <TextBlock Text="{loc:Loc Tooltip_AddWallpaper}" VerticalAlignment="Center" />
+                                                </StackPanel>
                                             </Button>
-                                            <TextBlock Text="{loc:Loc Wallpaper_AvailableHeading}" Style="{StaticResource Ds.Text.Heading}" FontSize="16" VerticalAlignment="Center" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{loc:Loc Wallpaper_AvailableHeading}" Style="{StaticResource Ds.Text.Heading}" FontSize="17" Margin="0,0,0,2" />
+                                                <TextBlock Text="{loc:Loc Wallpaper_CatalogHint}"
+                                                           Style="{StaticResource Ds.Text.Subheading}" Margin="0" />
+                                            </StackPanel>
                                         </DockPanel>
-                                        <TextBlock Text="{loc:Loc Wallpaper_CatalogHint}"
-                                                   Style="{StaticResource Ds.Text.Subheading}" Margin="0,0,0,14" />
-                                        <ItemsControl x:Name="WallpaperCatalog" Background="Transparent" HorizontalAlignment="Center">
+                                        <ItemsControl x:Name="WallpaperCatalog" Background="Transparent" HorizontalAlignment="Center" Margin="0,8,0,0">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
                                                     <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" />
@@ -382,8 +434,7 @@
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Button Click="WallpaperThumbnail_Click" Tag="{Binding FullPath}"
-                                                            Style="{StaticResource Ds.Button.Ghost}"
+                                                    <Button x:Name="WallpaperThumbButton" Click="WallpaperThumbnail_Click" Tag="{Binding FullPath}"
                                                             Margin="0,0,10,10" Padding="0">
                                                         <Grid>
                                                             <StackPanel Orientation="Vertical">
@@ -394,23 +445,6 @@
                                                                            ToolTip="{Binding DisplayName}"
                                                                            FontSize="10.5" Foreground="{DynamicResource DsForeground}" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
-                                                            <!-- Coche verte en haut à gauche : miniature active sur le profil sélectionné -->
-                                                            <Border x:Name="ActiveBadge" Width="22" Height="22" CornerRadius="11"
-                                                                    Background="{DynamicResource DsSuccess}"
-                                                                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4,4,0,0"
-                                                                    Visibility="Collapsed">
-                                                                <Border.Style>
-                                                                    <Style TargetType="Border">
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                                                <Setter Property="Visibility" Value="Visible" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Border.Style>
-                                                                <TextBlock Text="✓" Foreground="White" FontSize="12" FontWeight="Bold"
-                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                            </Border>
                                                             <!-- Menu ⋮ en haut à droite : options de la miniature (supprimer…) -->
                                                             <Button Tag="{Binding}" Click="WallpaperOptions_Click"
                                                                     Style="{StaticResource Ds.Button.Ghost}"
@@ -422,6 +456,15 @@
                                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                             </Button>
                                                         </Grid>
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource Ds.Button.Ghost}">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
                                                     </Button>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
@@ -445,9 +488,8 @@
                                 </Border>
                             </StackPanel>
                         </ScrollViewer>
-                    </TabItem>
-
-                </TabControl>
+                    </Grid>
+                </Grid>
             </DockPanel>
         </Border>
 

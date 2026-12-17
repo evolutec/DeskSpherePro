@@ -707,42 +707,6 @@ namespace DeskSphere.App
             }
             stack.Children.Add(MakeCard(Loc.Get("Language_Heading"), Loc.Get("Language_Description"), languagePanel));
 
-            // ===== Carte : Intégrations Windows =====
-            var integrationPanel = new StackPanel();
-            var titleBarCheck = new CheckBox
-            {
-                Content = Loc.Get("Integration_TitleBarLabel"),
-                Style = GetResource<Style>("Ds.Input.Check"),
-                Margin = new Thickness(0, 0, 0, 10),
-                IsChecked = GetTitleBarMoverMeta()
-            };
-            titleBarCheck.Checked += (s, e) =>
-            {
-                if (_mainWindow != null)
-                {
-                    _mainWindow.SetTitleBarMoverMeta(true);
-                    _mainWindow.StartTitleBarMoverPublic();
-                }
-            };
-            titleBarCheck.Unchecked += (s, e) =>
-            {
-                if (_mainWindow != null)
-                {
-                    _mainWindow.SetTitleBarMoverMeta(false);
-                    _mainWindow.StopTitleBarMoverPublic();
-                }
-            };
-            integrationPanel.Children.Add(new TextBlock
-            {
-                Text = Loc.Get("Integration_TitleBarNote"),
-                Style = GetResource<Style>("Ds.Text.Body"),
-                FontSize = 11.5,
-                Margin = new Thickness(0, 2, 0, 0),
-                TextWrapping = TextWrapping.Wrap
-            });
-            integrationPanel.Children.Add(titleBarCheck);
-            stack.Children.Add(MakeCard(Loc.Get("Integration_Heading"), Loc.Get("Integration_Description"), integrationPanel));
-
             // ===== Actions =====
             var actionsPanel = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
 
@@ -989,13 +953,6 @@ namespace DeskSphere.App
                 _mainWindow.StateChanged -= MainWindow_StateChanged;
             }
             base.OnClosed(e);
-        }
-
-        private bool GetTitleBarMoverMeta()
-        {
-            if (_mainWindow != null)
-                return _mainWindow.GetTitleBarMoverMeta();
-            return true;
         }
     }
 }

@@ -143,31 +143,6 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Carte : Intégrations Windows -->
-                    <Border Style="{StaticResource Ds.Card}" Margin="0,0,0,16">
-                        <StackPanel>
-                            <TextBlock Text="{loc:Loc Integration_Heading}"
-                                       Style="{StaticResource Ds.Text.Heading}"
-                                       FontSize="16"
-                                       Margin="0,0,0,4" />
-                            <TextBlock Text="{loc:Loc Integration_Description}"
-                                       Style="{StaticResource Ds.Text.Subheading}"
-                                       Margin="0,0,0,14"
-                                       TextWrapping="Wrap" />
-                            <CheckBox x:Name="TitleBarMoverCheck"
-                                      Content="{loc:Loc Integration_TitleBarLabel}"
-                                      Style="{StaticResource Ds.Input.Check}"
-                                      Margin="0,0,0,8"
-                                      Checked="TitleBarMoverCheck_Changed"
-                                      Unchecked="TitleBarMoverCheck_Changed" />
-                            <TextBlock Text="{loc:Loc Integration_TitleBarNote}"
-                                       Style="{StaticResource Ds.Text.Body}"
-                                       Foreground="{DynamicResource DsMuted}"
-                                       FontSize="11.5"
-                                       TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
-
                     <!-- Actions -->
                     <WrapPanel Margin="0,4,0,0">
                         <Button Content="{loc:Loc Common_Close}"

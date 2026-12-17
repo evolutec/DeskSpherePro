@@ -223,7 +223,7 @@
   <data name="Status_WallpaperAppliedToProfileFormat" xml:space="preserve"><value>已将壁纸应用到配置文件“{0}”：{1}</value></data>
   <data name="Status_WallpaperSelectedNoProfileFormat" xml:space="preserve"><value>已选择壁纸：{0}（未选择任何配置文件）</value></data>
   <data name="Tab_Taskbar" xml:space="preserve"><value>任务栏</value></data>
-  <data name="Taskbar_SettingsIntro" xml:space="preserve"><value>DeskSphere 任务栏：位置、形状、颜色和透明度。更改会立即应用到主显示器。</value></data>
+  <data name="Taskbar_SettingsIntro" xml:space="preserve"><value>任务栏</value></data>
   <data name="Taskbar_ProfileNoteFormat" xml:space="preserve"><value>所选配置文件的任务栏设置：“{0}”。每个配置文件都有自己的任务栏（位置、形状、厚度、屏幕高度、长度、图标顺序和位置），会立即保存到其自己的文件中；当该配置文件变为活动配置时即显示。</value></data>
   <data name="Taskbar_ProfileActiveFormat" xml:space="preserve"><value>屏幕上：活动配置文件“{0}”的任务栏。</value></data>
   <data name="Taskbar_ProfileGlobal" xml:space="preserve"><value>全局设置（无活动配置文件）</value></data>
@@ -244,6 +244,9 @@
   <data name="Taskbar_Opacity" xml:space="preserve"><value>不透明度</value></data>
   <data name="Taskbar_AccentColor" xml:space="preserve"><value>背景颜色</value></data>
   <data name="Taskbar_NotePrimary" xml:space="preserve"><value>阶段 2：仅主显示器，并保留工作区。目前 Windows 任务栏仍显示在其下方；安装程序将在后续阶段禁用它（并在卸载时恢复）。</value></data>
+  <data name="Taskbar_TabAppearance" xml:space="preserve"><value>外观</value></data>
+  <data name="Taskbar_TabTray" xml:space="preserve"><value>通知区域</value></data>
+  <data name="Taskbar_TabIcons" xml:space="preserve"><value>图标</value></data>
   <data name="Taskbar_TaskViewTooltip" xml:space="preserve"><value>任务视图（虚拟桌面）</value></data>
   <data name="Taskbar_Phase4Heading" xml:space="preserve"><value>布局、显示器和系统按钮</value></data>
   <data name="Taskbar_Alignment" xml:space="preserve"><value>图标对齐</value></data>

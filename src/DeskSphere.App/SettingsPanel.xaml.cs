@@ -19,7 +19,6 @@ public partial class SettingsPanel : UserControl
     public event Action<string>? AccentSelected;
     public event Action<string>? BundleSelected;
     public event Action<string>? LanguageSelected;
-    public event Action<bool>? TitleBarMoverToggled;
 
     public SettingsPanel()
     {
@@ -30,7 +29,7 @@ public partial class SettingsPanel : UserControl
     /// <summary>
     /// Met à jour l'état visuel du panneau avec les valeurs actuelles de l'application.
     /// </summary>
-    public void SyncState(string currentTheme, string currentAccent, string currentBundle, string currentLanguage, bool titleBarMoverEnabled)
+    public void SyncState(string currentTheme, string currentAccent, string currentBundle, string currentLanguage)
     {
         _syncing = true;
         try
@@ -39,7 +38,6 @@ public partial class SettingsPanel : UserControl
             UpdateAccentButtons(currentAccent);
             UpdateBundleButtons(currentBundle);
             UpdateLanguageButtons(currentLanguage);
-            TitleBarMoverCheck.IsChecked = titleBarMoverEnabled;
         }
         finally
         {
@@ -148,12 +146,6 @@ public partial class SettingsPanel : UserControl
         if (_syncing || sender is not Button btn || btn.Tag is not string bundle) return;
         UpdateBundleButtons(bundle);
         BundleSelected?.Invoke(bundle);
-    }
-
-    private void TitleBarMoverCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_syncing) return;
-        TitleBarMoverToggled?.Invoke(TitleBarMoverCheck.IsChecked == true);
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)
