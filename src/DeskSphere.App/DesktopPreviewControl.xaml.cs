@@ -24,10 +24,52 @@ public partial class DesktopPreviewControl : UserControl
     public event EventHandler? IconsClicked;
     public event EventHandler? TaskbarClicked;
 
+    /// <summary>L'utilisateur a déplacé une icône de bureau dans l'apercu (DIP 96).</summary>
+    public event Action<PreviewIconEntry, double, double>? DesktopIconMoved;
+    /// <summary>Ordre final de la barre (tous les jetons, y compris système) après réordonnancement.</summary>
+    public event Action<IReadOnlyList<string>>? TaskbarOrderChanged;
+    /// <summary>Position absolue (axe de la barre, sécurité Y=0) après déplacement en alignment Custom.</summary>
+    public event Action<string, double, double>? TaskbarPlacementChanged;
+
     private string? _lastWallpaperPath;
     private List<TrayButtonInfo>? _trayPreviewIcons;
     private string _trayPreviewSignature = "";
     private Func<IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon>>? _trayIconProvider;
+
+    private bool _allowIconDrag;
+    private bool _allowTaskbarDrag;
+    private bool _iconDragActive;
+    private bool _iconDragMoved;
+    private StackPanel? _iconDragTile;
+    private PreviewIconEntry? _iconDragEntry;
+    private Point _iconDragStartPointer;
+    private double _iconDragOffsetX;
+    private double _iconDragOffsetY;
+    private double _iconDragStartX;
+    private double _iconDragStartY;
+
+    private bool _taskbarDragActive;
+    private bool _taskbarDragMoved;
+    private bool _taskbarDragCustom;
+    private bool _taskbarDragHorizontal;
+    private Button? _taskbarDragButton;
+    private Canvas? _taskbarDragCanvas;
+    private string? _taskbarDragToken;
+    private Point _taskbarDragStart;
+    private List<string>? _taskbarDragStartOrder;
+    private int _taskbarDragTargetIndex;
+    private int _taskbarDragStartCell;
+    private int _taskbarDragTargetCell;
+    private double _taskbarDragStartLeft;
+    private double _taskbarDragStartTop;
+
+    // Tuile d'icône du bureau : l'icône 48 est centrée dans une tuile de 92,
+    // avec une marge de 4. Le Canvas est positionné sur l'icône, pas sur la tuile.
+    private const double IconTileWidth = 92;
+    private const double IconTileMargin = 4;
+    private const double PreviewIconSize = 48;
+    private const double TileIconOffsetX = IconTileMargin + (IconTileWidth - PreviewIconSize) / 2;
+    private const double TileIconOffsetY = IconTileMargin;
 
     public DesktopPreviewControl()
     {
@@ -41,14 +83,21 @@ public partial class DesktopPreviewControl : UserControl
         }
     }
 
+    public bool IsIconDragging => _iconDragActive;
+    public bool IsTaskbarDragging => _taskbarDragActive;
+
     public void Render(
         string? wallpaperPath,
         IReadOnlyList<PreviewIconEntry> visibleIcons,
         TaskbarSettings taskbarSettings,
         Func<string, ImageSource?> iconExtractor,
-        Func<IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon>>? trayIconProvider = null)
+        Func<IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon>>? trayIconProvider = null,
+        bool allowIconDrag = false,
+        bool allowTaskbarDrag = false)
     {
         _trayIconProvider = trayIconProvider;
+        _allowIconDrag = allowIconDrag;
+        _allowTaskbarDrag = allowTaskbarDrag;
         RenderWallpaper(wallpaperPath);
         RenderIcons(visibleIcons);
 
@@ -126,18 +175,30 @@ public partial class DesktopPreviewControl : UserControl
 
         foreach (var entry in visibleIcons)
         {
+            bool hasPosition = entry.X.HasValue && entry.Y.HasValue &&
+                (entry.ExactPosition || (entry.X.Value > 1 && entry.Y.Value > 1));
+
             double x;
             double y;
-            if (entry.X.HasValue && entry.Y.HasValue &&
-                entry.X.Value > 1 && entry.Y.Value > 1)
+            double tileX;
+            double tileY;
+
+            if (hasPosition)
             {
-                x = Math.Clamp(entry.X.Value, 8, Math.Max(8, canvasW - cellW));
-                y = Math.Clamp(entry.Y.Value, 8, Math.Max(8, canvasH - cellH));
+                // Position réelle de l'icône (DIP) : la tuile est décalée pour que
+                // l'image 48 px tombe exactement sur cette coordonnée.
+                x = entry.X!.Value;
+                y = entry.Y!.Value;
+                tileX = x - TileIconOffsetX;
+                tileY = y - TileIconOffsetY;
             }
             else
             {
-                x = autoX;
-                y = autoY;
+                // Icône sans position exploitable (layout partiel) : flux vertical.
+                tileX = autoX;
+                tileY = autoY;
+                x = tileX + TileIconOffsetX;
+                y = tileY + TileIconOffsetY;
                 autoY += cellH;
                 if (autoY + cellH > maxY)
                 {
@@ -146,23 +207,26 @@ public partial class DesktopPreviewControl : UserControl
                 }
             }
 
+            // Ne pas dessiner une icône entièrement hors de l'écran ; les icônes
+            // partiellement visibles restent dessinées (le canvas clipe).
+            if (x + PreviewIconSize < 0 || y + PreviewIconSize < 0 || x > canvasW || y > canvasH)
+                continue;
+
             var tile = BuildDesktopIconTile(entry);
-            tile.MouseLeftButtonUp += (_, e) =>
+            if (_allowIconDrag && entry.ExactPosition && entry.X.HasValue && entry.Y.HasValue)
+                AttachDesktopIconDrag(tile, entry);
+            tile.MouseRightButtonUp += (_, e) =>
             {
                 e.Handled = true;
                 IconsClicked?.Invoke(this, EventArgs.Empty);
             };
 
-            // Ne pas dessiner hors de la zone visible du canvas (garde l'aperçu
-            // lisible même avec beaucoup d'icônes).
-            if (x + cellW > canvasW || y + cellH > canvasH) continue;
-
-            Canvas.SetLeft(tile, x);
-            Canvas.SetTop(tile, y);
+            Canvas.SetLeft(tile, tileX);
+            Canvas.SetTop(tile, tileY);
             IconsLayer.Children.Add(tile);
 
-            maxIconRight = Math.Max(maxIconRight, x + cellW);
-            maxIconBottom = Math.Max(maxIconBottom, y + cellH);
+            maxIconRight = Math.Max(maxIconRight, x + PreviewIconSize);
+            maxIconBottom = Math.Max(maxIconBottom, y + PreviewIconSize);
         }
 
         if (visibleIcons.Count > 0)
@@ -175,6 +239,320 @@ public partial class DesktopPreviewControl : UserControl
             IconsSelectionRing.Width = 220;
             IconsSelectionRing.Height = 160;
         }
+    }
+
+    private void AttachDesktopIconDrag(StackPanel tile, PreviewIconEntry entry)
+    {
+        tile.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            if (!_allowIconDrag || !entry.ExactPosition || entry.X is null || entry.Y is null) return;
+
+            _iconDragActive = true;
+            _iconDragMoved = false;
+            _iconDragTile = tile;
+            _iconDragEntry = entry;
+            _iconDragStartX = Canvas.GetLeft(tile);
+            _iconDragStartY = Canvas.GetTop(tile);
+            _iconDragStartPointer = e.GetPosition(IconsLayer);
+            // Le point de la souris sur l'image 48 reste collé au curseur.
+            _iconDragOffsetX = _iconDragStartPointer.X - (Canvas.GetLeft(tile) + TileIconOffsetX);
+            _iconDragOffsetY = _iconDragStartPointer.Y - (Canvas.GetTop(tile) + TileIconOffsetY);
+
+            try { tile.CaptureMouse(); } catch { /* capture déjà prise */ }
+            e.Handled = true;
+        };
+
+        tile.PreviewMouseMove += (_, e) =>
+        {
+            if (!_iconDragActive || !ReferenceEquals(_iconDragTile, tile)) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                EndIconDrag(tile, cancel: true);
+                return;
+            }
+
+            var p = e.GetPosition(IconsLayer);
+            if (!_iconDragMoved)
+            {
+                if ((p - _iconDragStartPointer).Length < 4) return;
+                _iconDragMoved = true;
+                tile.Opacity = 0.75;
+                Canvas.SetZIndex(tile, 10);
+            }
+
+            double maxX = Math.Max(0, ScreenCanvas.Width - PreviewIconSize);
+            double maxY = Math.Max(0, ScreenCanvas.Height - PreviewIconSize);
+            double x = Math.Clamp(p.X - _iconDragOffsetX, 0, maxX);
+            double y = Math.Clamp(p.Y - _iconDragOffsetY, 0, maxY);
+            Canvas.SetLeft(tile, x - TileIconOffsetX);
+            Canvas.SetTop(tile, y - TileIconOffsetY);
+            e.Handled = true;
+        };
+
+        tile.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!_iconDragActive || !ReferenceEquals(_iconDragTile, tile)) return;
+            EndIconDrag(tile, cancel: !_iconDragMoved);
+            e.Handled = true;
+        };
+
+        tile.LostMouseCapture += (_, _) =>
+        {
+            if (_iconDragActive && ReferenceEquals(_iconDragTile, tile))
+                EndIconDrag(tile, cancel: true);
+        };
+    }
+
+    private void EndIconDrag(StackPanel tile, bool cancel)
+    {
+        _iconDragActive = false;
+        var entry = _iconDragEntry;
+        double startX = _iconDragStartX;
+        double startY = _iconDragStartY;
+
+        if (!cancel && _iconDragMoved && entry is not null)
+        {
+            double x = Canvas.GetLeft(tile) + TileIconOffsetX;
+            double y = Canvas.GetTop(tile) + TileIconOffsetY;
+            DesktopIconMoved?.Invoke(entry, x, y);
+        }
+        else
+        {
+            Canvas.SetLeft(tile, startX);
+            Canvas.SetTop(tile, startY);
+        }
+
+        try { if (tile.IsMouseCaptured) tile.ReleaseMouseCapture(); } catch { /* déjà relâchée */ }
+        tile.Opacity = 1.0;
+        Canvas.SetZIndex(tile, 0);
+        _iconDragTile = null;
+        _iconDragEntry = null;
+    }
+
+    private void AttachTaskbarFlowDrag(Button button, string token, Panel panel, TaskbarSettings settings)
+    {
+        bool horizontal = TaskbarGeometry.IsHorizontal(settings.Position);
+
+        button.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            if (!_allowTaskbarDrag) return;
+
+            _taskbarDragActive = true;
+            _taskbarDragMoved = false;
+            _taskbarDragCustom = false;
+            _taskbarDragHorizontal = horizontal;
+            _taskbarDragButton = button;
+            _taskbarDragCanvas = null;
+            _taskbarDragToken = token;
+            _taskbarDragStart = e.GetPosition(panel);
+            _taskbarDragStartOrder = GetTaskbarButtonOrder(panel);
+            _taskbarDragTargetIndex = IndexOfToken(_taskbarDragStartOrder, token);
+
+            try { button.CaptureMouse(); } catch { /* capture déjà prise */ }
+            e.Handled = true;
+        };
+
+        button.PreviewMouseMove += (_, e) =>
+        {
+            if (!_taskbarDragActive || !ReferenceEquals(_taskbarDragButton, button)) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                EndTaskbarDrag(button, cancel: true);
+                return;
+            }
+
+            var p = e.GetPosition(panel);
+            if (!_taskbarDragMoved)
+            {
+                if ((p - _taskbarDragStart).Length < 4) return;
+                _taskbarDragMoved = true;
+                button.Opacity = 0.6;
+                Panel.SetZIndex(button, 10);
+            }
+
+            _taskbarDragTargetIndex = ComputeTaskbarInsertIndex(panel, button, p, horizontal);
+            double delta = (horizontal ? p.X : p.Y) - (horizontal ? _taskbarDragStart.X : _taskbarDragStart.Y);
+            button.RenderTransform = new TranslateTransform(horizontal ? delta : 0, horizontal ? 0 : delta);
+            e.Handled = true;
+        };
+
+        button.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!_taskbarDragActive || !ReferenceEquals(_taskbarDragButton, button)) return;
+
+            if (_taskbarDragMoved && _taskbarDragStartOrder is not null)
+            {
+                var start = _taskbarDragStartOrder;
+                var order = new List<string>(start);
+                order.RemoveAll(t => string.Equals(t, _taskbarDragToken, StringComparison.OrdinalIgnoreCase));
+                int index = Math.Clamp(_taskbarDragTargetIndex, 0, order.Count);
+                order.Insert(index, _taskbarDragToken!);
+                if (!order.SequenceEqual(start, StringComparer.OrdinalIgnoreCase))
+                    TaskbarOrderChanged?.Invoke(order);
+            }
+
+            EndTaskbarDrag(button, cancel: !_taskbarDragMoved);
+            e.Handled = true;
+        };
+
+        button.LostMouseCapture += (_, _) =>
+        {
+            if (_taskbarDragActive && ReferenceEquals(_taskbarDragButton, button))
+                EndTaskbarDrag(button, cancel: true);
+        };
+    }
+
+    private void AttachTaskbarCustomDrag(Button button, string token, Canvas canvas, double iconSize, double spacing, TaskbarSettings settings)
+    {
+        bool horizontal = TaskbarGeometry.IsHorizontal(settings.Position);
+        double cellSize = Math.Max(1, iconSize + spacing);
+
+        button.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            if (!_allowTaskbarDrag) return;
+
+            _taskbarDragActive = true;
+            _taskbarDragMoved = false;
+            _taskbarDragCustom = true;
+            _taskbarDragHorizontal = horizontal;
+            _taskbarDragButton = button;
+            _taskbarDragCanvas = canvas;
+            _taskbarDragToken = token;
+            _taskbarDragStart = e.GetPosition(canvas);
+            _taskbarDragStartLeft = Canvas.GetLeft(button);
+            _taskbarDragStartTop = Canvas.GetTop(button);
+            _taskbarDragStartCell = (int)Math.Round((horizontal ? _taskbarDragStartLeft : _taskbarDragStartTop) / cellSize);
+            _taskbarDragTargetCell = _taskbarDragStartCell;
+
+            try { button.CaptureMouse(); } catch { /* capture déjà prise */ }
+            e.Handled = true;
+        };
+
+        button.PreviewMouseMove += (_, e) =>
+        {
+            if (!_taskbarDragActive || !ReferenceEquals(_taskbarDragButton, button)) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                EndTaskbarDrag(button, cancel: true);
+                return;
+            }
+
+            var p = e.GetPosition(canvas);
+            if (!_taskbarDragMoved)
+            {
+                if ((p - _taskbarDragStart).Length < 4) return;
+                _taskbarDragMoved = true;
+                button.Opacity = 0.6;
+                Panel.SetZIndex(button, 10);
+            }
+
+            double alongRaw = horizontal ? p.X : p.Y;
+            int maxCells = Math.Max(1, (int)((horizontal ? canvas.Width : canvas.Height) / cellSize));
+            int target = (int)Math.Round(alongRaw / cellSize);
+            target = Math.Clamp(target, 0, maxCells - 1);
+
+            bool occupied = canvas.Children.OfType<Button>().Any(child =>
+                !ReferenceEquals(child, button) &&
+                Math.Round((horizontal ? Canvas.GetLeft(child) : Canvas.GetTop(child)) / cellSize) == target);
+            if (occupied) target = _taskbarDragStartCell;
+            _taskbarDragTargetCell = target;
+
+            double along = target * cellSize;
+            double cross = Math.Max(0, (horizontal ? canvas.Height - iconSize : canvas.Width - iconSize) / 2);
+            if (horizontal)
+            {
+                Canvas.SetLeft(button, along);
+                Canvas.SetTop(button, cross);
+            }
+            else
+            {
+                Canvas.SetTop(button, along);
+                Canvas.SetLeft(button, cross);
+            }
+            e.Handled = true;
+        };
+
+        button.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!_taskbarDragActive || !ReferenceEquals(_taskbarDragButton, button)) return;
+
+            if (_taskbarDragMoved && _taskbarDragTargetCell != _taskbarDragStartCell && _taskbarDragToken is not null)
+            {
+                double along = horizontal ? Canvas.GetLeft(button) : Canvas.GetTop(button);
+                TaskbarPlacementChanged?.Invoke(_taskbarDragToken, along, 0);
+            }
+
+            EndTaskbarDrag(button, cancel: !_taskbarDragMoved);
+            e.Handled = true;
+        };
+
+        button.LostMouseCapture += (_, _) =>
+        {
+            if (_taskbarDragActive && ReferenceEquals(_taskbarDragButton, button))
+                EndTaskbarDrag(button, cancel: true);
+        };
+    }
+
+    private static int ComputeTaskbarInsertIndex(Panel panel, Button dragged, Point p, bool horizontal)
+    {
+        var buttons = panel.Children.OfType<Button>().ToList();
+        int insert = 0;
+        bool inserted = false;
+        foreach (var child in buttons)
+        {
+            if (ReferenceEquals(child, dragged)) continue;
+            Point origin;
+            try { origin = child.TranslatePoint(new Point(0, 0), panel); }
+            catch { continue; }
+            if (double.IsNaN(origin.X) || double.IsNaN(origin.Y)) continue;
+            double center = horizontal ? origin.X + child.ActualWidth / 2 : origin.Y + child.ActualHeight / 2;
+            double axis = horizontal ? p.X : p.Y;
+            if (axis < center)
+            {
+                inserted = true;
+                break;
+            }
+            insert++;
+        }
+        if (!inserted) insert = Math.Max(0, buttons.Count - 1);
+        return insert;
+    }
+
+    private static List<string> GetTaskbarButtonOrder(Panel panel) =>
+        panel.Children.OfType<Button>()
+            .Where(b => b.Tag is string t && !string.IsNullOrWhiteSpace(t))
+            .Select(b => (string)b.Tag!)
+            .ToList();
+
+    private static int IndexOfToken(IReadOnlyList<string> order, string token)
+    {
+        for (int i = 0; i < order.Count; i++)
+        {
+            if (string.Equals(order[i], token, StringComparison.OrdinalIgnoreCase))
+                return i;
+        }
+        return -1;
+    }
+
+    private void EndTaskbarDrag(Button button, bool cancel)
+    {
+        _taskbarDragActive = false;
+        if (cancel && _taskbarDragCustom && _taskbarDragCanvas is Canvas canvas)
+        {
+            Canvas.SetLeft(button, _taskbarDragStartLeft);
+            Canvas.SetTop(button, _taskbarDragStartTop);
+        }
+        try { if (button.IsMouseCaptured) button.ReleaseMouseCapture(); } catch { /* déjà relâchée */ }
+        button.Opacity = 1.0;
+        button.RenderTransform = null;
+        Panel.SetZIndex(button, 0);
+        _taskbarDragButton = null;
+        _taskbarDragToken = null;
+        _taskbarDragCanvas = null;
+        _taskbarDragCustom = false;
     }
 
     private static StackPanel BuildDesktopIconTile(PreviewIconEntry entry)
@@ -492,7 +870,10 @@ public partial class DesktopPreviewControl : UserControl
                 iconsPanel.Children.Add(MakeTaskbarSeparator(isVertical));
                 separatorPlaced = true;
             }
-            iconsPanel.Children.Add(item.Create());
+            var element = item.Create();
+            if (element is Button button && (item.Kind == "pin" || item.Kind == "run") && _allowTaskbarDrag)
+                AttachTaskbarFlowDrag(button, item.Token, iconsPanel, settings);
+            iconsPanel.Children.Add(element);
         }
 
         var inner = new StackPanel
@@ -521,7 +902,7 @@ public partial class DesktopPreviewControl : UserControl
     /// Alignement Custom : grille absolue identique à la barre réelle
     /// (cellule = icône + espacement, placement snapé, cellule occupée → auto).
     /// </summary>
-    private static FrameworkElement BuildCustomIconsGroup(
+    private FrameworkElement BuildCustomIconsGroup(
         List<TaskbarItem> sorted,
         TaskbarSettings settings,
         double iconSize,
@@ -592,6 +973,8 @@ public partial class DesktopPreviewControl : UserControl
                 Canvas.SetLeft(button, along);
                 Canvas.SetTop(button, centeredCross);
             }
+            if ((item.Kind == "pin" || item.Kind == "run") && _allowTaskbarDrag)
+                AttachTaskbarCustomDrag(button, item.Token, canvas, iconSize, settings.IconSpacingDip, settings);
             canvas.Children.Add(button);
             cellIndex++;
         }
@@ -913,19 +1296,13 @@ public partial class DesktopPreviewControl : UserControl
         }
     }
 
-    private void WallpaperLayer_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private void WallpaperLayer_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
         WallpaperClicked?.Invoke(this, EventArgs.Empty);
     }
 
-    private void IconsLayer_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        e.Handled = true;
-        IconsClicked?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void TaskbarHost_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private void TaskbarHost_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
         TaskbarClicked?.Invoke(this, EventArgs.Empty);
@@ -936,4 +1313,6 @@ public sealed record PreviewIconEntry(
     string Name,
     ImageSource? Icon,
     double? X = null,
-    double? Y = null);
+    double? Y = null,
+    bool ExactPosition = false,
+    string? SourceName = null);

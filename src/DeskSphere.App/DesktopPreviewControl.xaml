@@ -15,11 +15,11 @@
                   Background="#11131A"
                   ClipToBounds="True">
 
-                <!-- 1. Fond d'écran (cliquable sur toute la surface) -->
+                <!-- 1. Fond d'écran (clic droit sur toute la surface) -->
                 <Grid x:Name="WallpaperLayer"
                       Cursor="Hand"
                       Background="Transparent"
-                      MouseLeftButtonUp="WallpaperLayer_MouseLeftButtonUp">
+                      MouseRightButtonUp="WallpaperLayer_MouseRightButtonUp">
                     <Image x:Name="PreviewWallpaperImage"
                            Stretch="UniformToFill" />
                     <Border x:Name="WallpaperSelectionRing"
@@ -29,7 +29,7 @@
                             IsHitTestVisible="False" />
                 </Grid>
 
-                <!-- 2. Icônes du bureau (cliquable via les tuiles ; le fond reste cliquable pour ouvrir le fond d'écran) -->
+                <!-- 2. Icônes du bureau (clic droit sur les tuiles ; le fond reste cliquable pour ouvrir le fond d'écran) -->
                 <Canvas x:Name="IconsLayer"
                         Background="{x:Null}" />
 
@@ -44,11 +44,11 @@
                         Visibility="Collapsed"
                         IsHitTestVisible="False" />
 
-                <!-- 3. Barre des tâches (cliquable) -->
+                <!-- 3. Barre des tâches (clic droit) -->
                 <Grid x:Name="TaskbarHost"
                       IsHitTestVisible="True"
                       Cursor="Hand"
-                      MouseLeftButtonUp="TaskbarHost_MouseLeftButtonUp">
+                      MouseRightButtonUp="TaskbarHost_MouseRightButtonUp">
                     <Border x:Name="PreviewTaskbarBorder"
                             SnapsToDevicePixels="True">
                         <Grid x:Name="PreviewTaskbarInner">

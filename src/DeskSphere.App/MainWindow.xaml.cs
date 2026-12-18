@@ -64,6 +64,8 @@ public partial class MainWindow : Window
     private AddToProfilePipeServer? _addToProfileServer;
     private readonly DispatcherTimer _vdSyncTimer;
     private readonly DispatcherTimer _layoutCaptureTimer;
+    private readonly DispatcherTimer _previewLiveTimer;
+    private string? _lastPreviewLiveKey;
     private WindowState _lastWindowState = WindowState.Normal;
     // État capture continue (voir ContinuousLayoutCapture_Tick)
     private string? _contCaptureActiveId;
@@ -155,6 +157,26 @@ public partial class MainWindow : Window
         DesktopPreview.WallpaperClicked += (_, _) => OpenWallpaperSettingsDialog();
         DesktopPreview.IconsClicked += (_, _) => OpenIconsSettingsDialog();
         DesktopPreview.TaskbarClicked += (_, _) => OpenTaskbarSettingsDialog();
+
+        // Glisser-déposer dans l'apercu : le déplacement est répercuté en direct
+        // sur le bureau virtuel / la barre réelle du profil affiché (profil actif).
+        DesktopPreview.DesktopIconMoved += (entry, x, y) =>
+        {
+            if (!IsPreviewShowingActiveProfile()) return;
+            string name = entry.SourceName ?? entry.Name;
+            if (_icons.MoveIconLive(name, x, y))
+                Dispatcher.BeginInvoke(new Action(RefreshDesktopPreview), DispatcherPriority.Background);
+        };
+        DesktopPreview.TaskbarOrderChanged += order =>
+        {
+            if (!IsPreviewShowingActiveProfile()) return;
+            ApplyPreviewTaskbarOrder(order);
+        };
+        DesktopPreview.TaskbarPlacementChanged += (token, x, y) =>
+        {
+            if (!IsPreviewShowingActiveProfile()) return;
+            ApplyPreviewTaskbarPlacement(token, x, y);
+        };
 
         // Colore la barre de titre avec l'accent actuel
         ApplyWindowCaptionColor();
@@ -251,6 +273,15 @@ public partial class MainWindow : Window
         _layoutCaptureTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _layoutCaptureTimer.Tick += ContinuousLayoutCapture_Tick;
         _layoutCaptureTimer.Start();
+
+        // L'aperçu suit le bureau réel : si l'utilisateur déplace une icône
+        // (ou si « Réorganiser automatiquement » réorganise), l'aperçu est
+        // rafraîchi quand la disposition change, sans relecture inutile sinon.
+        // 500 ms : imperceptible à l'usage, mais nettement plus « live » qu'une
+        // seconde, au coût d'un snapshot Win32 déjà réalisé ailleurs.
+        _previewLiveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _previewLiveTimer.Tick += PreviewLiveRefresh_Tick;
+        _previewLiveTimer.Start();
 
         try
         {
@@ -1047,6 +1078,48 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PreviewLiveRefresh_Tick(object? sender, EventArgs e)
+    {
+        try
+        {
+            if (_selected is null || DesktopPreview is null || !DesktopPreview.IsLoaded || !IsVisible)
+            {
+                _lastPreviewLiveKey = null;
+                return;
+            }
+            if (_isSettingsOpen || _isStateOpen || _isProfileOpen)
+            {
+                _lastPreviewLiveKey = null;
+                return;
+            }
+            if (DesktopPreview.IsIconDragging || DesktopPreview.IsTaskbarDragging)
+            {
+                // Ne pas reconstruire l'apercu pendant un glissement : l'UI doit rester stable.
+                _lastPreviewLiveKey = null;
+                return;
+            }
+            if (ActiveProfileId() != _selected.Id)
+            {
+                _lastPreviewLiveKey = null;
+                return;
+            }
+            if (_orchestrator.IsLayoutSettling) return;
+
+            var snap = _icons.SnapshotAuto();
+            if (snap.Count == 0) return;
+
+            var icons = BuildLivePreviewIcons(snap);
+            string key = string.Join(";", icons.Select(i => $"{i.Name}@{i.X:0.#},{i.Y:0.#}"));
+            if (key == _lastPreviewLiveKey) return;
+            _lastPreviewLiveKey = key;
+            RenderPreviewIcons(icons);
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("icons", $"Rafraîchissement aperçu icônes : {ex.Message}");
+        }
+    }
+
     private void SnapshotIcons_Click(object sender, RoutedEventArgs e) => SnapshotIconsForCurrentSelection();
 
     /// <summary>Capture les positions affichées et les mémorise pour le profil donné. Ne jamais écraser par du vide. Retourne le nombre capturé.</summary>
@@ -1302,6 +1375,139 @@ public partial class MainWindow : Window
     /// <summary>Fallback par position actif sauf désactivation explicite en base (META « vdSync.positionalFallback » = « 0 »).</summary>
     private bool PositionalSyncEnabled() => _store.GetMeta("vdSync.positionalFallback") != "0";
 
+    /// <summary>
+    /// Résout un nom d'icône (snapshot Explorer ou layout sauvegardé) vers l'item
+    /// du catalogue. Gère les noms avec/sans extension et les noms tronqués
+    /// (« nouveau 1… ») en préfixe unique.
+    /// </summary>
+    private DesktopCatalogItem? FindCatalogItem(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+
+        var items = _store.ListCatalogItems();
+        foreach (var item in items)
+        {
+            if (string.Equals(item.FileName, name, StringComparison.OrdinalIgnoreCase))
+                return item;
+            if (string.Equals(Path.GetFileNameWithoutExtension(item.FileName), name, StringComparison.OrdinalIgnoreCase))
+                return item;
+        }
+
+        // Le layout sauvegardé peut contenir des noms tronqués (« nouveau 1… ») :
+        // on tolère un préfixe unique pour rester fidèle au libellé réel.
+        var trimmed = name.TrimEnd('…', '.');
+        if (trimmed.Length >= 4)
+        {
+            var matches = items
+                .Where(i =>
+                {
+                    string display = Path.GetFileNameWithoutExtension(i.FileName);
+                    return display.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase)
+                        || i.FileName.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase);
+                })
+                .ToList();
+            if (matches.Count == 1) return matches[0];
+        }
+        return null;
+    }
+
+    private bool IsIconVisible(DesktopCatalogItem item, string profileId)
+    {
+        if (item.Kind == DesktopItemKind.Public) return true;
+        var visibility = _store.GetIconVisibilityMap(profileId);
+        return !visibility.TryGetValue(item.ItemKey, out bool shown) || shown;
+    }
+
+    private ImageSource? ExtractCatalogIcon(DesktopCatalogItem item, string profileSlug)
+    {
+        string? iconPath = ResolveItemPath(item, new List<string?>
+        {
+            _folders.GetCurrentDesktopFolder(),
+            _iconVisibility.StashDirForSlug(profileSlug),
+            _store.GetMeta("desktopFolder.beforeFirstSwitch"),
+        });
+        return iconPath is not null ? ExtractIconImage(iconPath) : null;
+    }
+
+    private List<PreviewIconEntry> BuildLivePreviewIcons(IReadOnlyList<IconLayoutItem> live)
+    {
+        var result = new List<PreviewIconEntry>();
+        var profile = _selected;
+        if (profile is null || live.Count == 0) return result;
+
+        // L'aperçu représente l'écran principal : les icônes des autres
+        // moniteurs n'ont pas de place dans ce canevas.
+        string? primaryDevice = IconLayoutService.GetPrimaryMonitorDevice();
+        if (primaryDevice is null) return result;
+        string primaryMonitorId = IconLayoutCoordinates.MonitorPrefix + primaryDevice;
+
+        foreach (var item in live)
+        {
+            if (!string.Equals(item.MonitorId, primaryMonitorId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var catalog = FindCatalogItem(item.ItemName);
+            if (catalog is not null && !IsIconVisible(catalog, profile.Id))
+                continue;
+
+            // Positions en pixels physiques au DPI de l'écran -> DIP de l'aperçu (96).
+            double scale = 96.0 / Math.Max(1, item.Dpi);
+            double x = item.PosX * scale;
+            double y = item.PosY * scale;
+
+            ImageSource? icon = catalog is null ? null : ExtractCatalogIcon(catalog, profile.Slug);
+
+            // L'ordre du snapshot = ordre réel des icônes sur le bureau.
+            result.Add(new PreviewIconEntry(item.ItemName, icon, x, y, ExactPosition: true, SourceName: item.ItemName));
+        }
+        return result;
+    }
+
+    private List<PreviewIconEntry> BuildSavedPreviewIcons(string profileId)
+    {
+        var result = new List<PreviewIconEntry>();
+        var represented = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // On conserve l'ordre du layout enregistré (et non l'ordre du catalogue).
+        foreach (var item in _store.LoadVisibleIconLayout(profileId))
+        {
+            if (string.IsNullOrWhiteSpace(item.ItemName)) continue;
+
+            var catalog = FindCatalogItem(item.ItemName);
+            if (catalog is not null)
+            {
+                if (!IsIconVisible(catalog, profileId)) continue;
+                represented.Add(catalog.ItemKey);
+            }
+
+            bool hasPos = item.PosX > 1 && item.PosY > 1;
+            string name = catalog is not null
+                ? Path.GetFileNameWithoutExtension(catalog.FileName)
+                : item.ItemName;
+            ImageSource? icon = catalog is null ? null : ExtractCatalogIcon(catalog, _selected?.Slug ?? "");
+
+            result.Add(new PreviewIconEntry(
+                name,
+                icon,
+                hasPos ? item.PosX : null,
+                hasPos ? item.PosY : null));
+        }
+
+        // Icônes visibles absentes du layout enregistré : on les ajoute en flux,
+        // pour que l'aperçu ne soit jamais plus court que le catalogue visible.
+        foreach (var item in _store.ListCatalogItems())
+        {
+            if (!IsIconVisible(item, profileId)) continue;
+            if (represented.Contains(item.ItemKey)) continue;
+            result.Add(new PreviewIconEntry(
+                Path.GetFileNameWithoutExtension(item.FileName),
+                ExtractCatalogIcon(item, _selected?.Slug ?? ""),
+                null, null));
+        }
+
+        return result;
+    }
+
     internal void RefreshDesktopPreview()
     {
         if (DesktopPreview is null) return;
@@ -1310,47 +1516,94 @@ public partial class MainWindow : Window
             ? $"Aperçu — {_selected.Name}"
             : "Aperçu du bureau";
 
-        var visibleIcons = new List<PreviewIconEntry>();
-        if (_selected is not null)
+        List<PreviewIconEntry> visibleIcons;
+        if (_selected is null)
         {
-            var layoutMap = new Dictionary<string, (double X, double Y)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in _store.LoadVisibleIconLayout(_selected.Id))
-            {
-                if (!string.IsNullOrWhiteSpace(item.ItemName))
-                    layoutMap[item.ItemName] = (item.PosX, item.PosY);
-            }
-
-            // Get visible icons from store (icon catalog moved to modal dialog)
-            var visibility = _store.GetIconVisibilityMap(_selected.Id);
-            foreach (var item in _store.ListCatalogItems())
-            {
-                bool visible = item.Kind == DesktopItemKind.Public
-                    || !visibility.TryGetValue(item.ItemKey, out bool v) || v;
-                if (!visible) continue;
-
-                // Try to get icon from cache or extract from file
-                string? iconPath = ResolveItemPath(item, new List<string?>
-                {
-                    _folders.GetCurrentDesktopFolder(),
-                    _iconVisibility.StashDirForSlug(_selected.Slug),
-                    _store.GetMeta("desktopFolder.beforeFirstSwitch"),
-                });
-                ImageSource? icon = iconPath is not null ? ExtractIconImage(iconPath) : null;
-                string displayName = Path.GetFileNameWithoutExtension(item.FileName);
-
-                bool hasPos = layoutMap.TryGetValue(displayName, out var pos) ||
-                              layoutMap.TryGetValue(item.FileName, out pos) ||
-                              layoutMap.TryGetValue(item.ItemKey, out pos);
-                visibleIcons.Add(new PreviewIconEntry(
-                    displayName,
-                    icon,
-                    hasPos ? pos.X : null,
-                    hasPos ? pos.Y : null));
-            }
+            visibleIcons = new List<PreviewIconEntry>();
+        }
+        else if (string.Equals(ActiveProfileId(), _selected.Id, StringComparison.Ordinal))
+        {
+            // Le bureau affiché est celui du profil actif : on lit les positions
+            // réelles (ordre + coordonnées) plutôt que le layout sauvegardé,
+            // qui peut être obsolète ou partiellement corrompu.
+            visibleIcons = BuildLivePreviewIcons(_icons.SnapshotAuto());
+        }
+        else
+        {
+            visibleIcons = BuildSavedPreviewIcons(_selected.Id);
         }
 
+        RenderPreviewIcons(visibleIcons);
+    }
+
+    private bool IsPreviewShowingActiveProfile() =>
+        _selected is not null &&
+        string.Equals(ActiveProfileId(), _selected.Id, StringComparison.Ordinal);
+
+    private void RenderPreviewIcons(IReadOnlyList<PreviewIconEntry> visibleIcons)
+    {
+        if (DesktopPreview is null) return;
+        bool active = IsPreviewShowingActiveProfile();
         DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, _taskbarSettings, ExtractIconImage,
-            () => _taskbarHost.PrimaryWindow?.GetTrayPreviewIcons() ?? Array.Empty<CustomTaskbarWindow.TrayPreviewIcon>());
+            () => _taskbarHost.PrimaryWindow?.GetTrayPreviewIcons() ?? Array.Empty<CustomTaskbarWindow.TrayPreviewIcon>(),
+            allowIconDrag: active,
+            allowTaskbarDrag: active);
+    }
+
+    private static void ReorderPinnedApps(TaskbarSettings settings, IReadOnlyList<string> tokens)
+    {
+        var pinsByToken = new Dictionary<string, PinnedTaskbarApp>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pin in settings.PinnedApps)
+            pinsByToken[CustomTaskbarWindow.PinToken(pin)] = pin;
+
+        var ordered = new List<PinnedTaskbarApp>();
+        foreach (string token in tokens)
+        {
+            if (pinsByToken.TryGetValue(token, out var pin) && !ordered.Contains(pin))
+                ordered.Add(pin);
+        }
+        foreach (var pin in settings.PinnedApps)
+        {
+            if (!ordered.Contains(pin)) ordered.Add(pin);
+        }
+        settings.PinnedApps = ordered;
+    }
+
+    private void ApplyPreviewTaskbarOrder(IReadOnlyList<string> order)
+    {
+        var settings = _activeTaskbarSettings;
+        settings.IconOrder = order.ToList();
+        ReorderPinnedApps(settings, order);
+
+        try { TaskbarSettingsStore.Save(settings); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Ordre de barre d'apercu non persisté : {ex.Message}"); }
+
+        _taskbarSettings = settings;
+        _taskbarHost.Apply(settings);
+        RefreshDesktopPreview();
+    }
+
+    private void ApplyPreviewTaskbarPlacement(string token, double along, double y)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return;
+        var settings = _activeTaskbarSettings;
+        settings.IconPlacements ??= new List<IconPlacement>();
+        var placement = settings.IconPlacements.FirstOrDefault(p =>
+            string.Equals(p.Token, token, StringComparison.OrdinalIgnoreCase));
+        if (placement is null)
+        {
+            placement = new IconPlacement { Token = token };
+            settings.IconPlacements.Add(placement);
+        }
+        placement.X = Math.Clamp(along, 0, 10000);
+        placement.Y = 0;
+
+        try { TaskbarSettingsStore.Save(settings); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Placement de barre d'apercu non persisté : {ex.Message}"); }
+
+        _taskbarSettings = settings;
+        _taskbarHost.Apply(settings);
+        RefreshDesktopPreview();
     }
 
     // --- Modales de configuration ---
@@ -1510,9 +1763,13 @@ public partial class MainWindow : Window
     {
         try { TaskbarSettingsStore.Save(_activeTaskbarSettings); }
         catch (Exception ex) { FileLog.Write("taskbar", $"Réglages barre active non persistés : {ex.Message}"); }
-        if (string.Equals(_taskbarProfileSlug, _activeTaskbarSlug, StringComparison.Ordinal))
+        // La barre réelle appartient au profil actif. Si l'aperçu montre ce profil,
+        // il doit suivre immédiatement l'ordre/les placements modifiés sur la barre ;
+        // s'il montre un autre profil, on ne touche pas à ses réglages.
+        if (string.Equals(_selected?.Slug, _activeTaskbarSlug, StringComparison.Ordinal))
         {
             _taskbarSettings = _activeTaskbarSettings;
+            RefreshDesktopPreview();
         }
     }
 
@@ -2033,6 +2290,7 @@ public partial class MainWindow : Window
         FileLog.Write("window", "OnClosed appelé — arrêt des timers et des ressources");
         _vdSyncTimer.Stop();
         _layoutCaptureTimer.Stop();
+        _previewLiveTimer.Stop();
         _tray.Dispose();
         _virtualDesktops.Dispose();
         _store.Dispose();

@@ -180,13 +180,22 @@ public sealed class TaskbarHost : IDisposable
                 entry.Window.SetAppearance(settings);
                 PlaceWindow(entry);
                 if (!entry.Window.IsVisible) entry.Window.Show();
+                // La première construction peut se faire avant que le Canvas des
+                // icônes ait une taille réelle (fenêtre créée/masquée). Les
+                // placements Custom sont alors ignorés et l'icône reste dans
+                // l'ordre de flux jusqu'au prochain rafraîchissement. On force
+                // donc un rebuild après mise en place/layout, avec la taille
+                // réelle du canvas.
+                entry.Window.UpdateLayout();
+                entry.Window.RefreshRunningWindowsForce();
+                PlaceWindow(entry);
                 // Réappliquer le placement après création du HWND (première Show) :
                 // un Top/Left posé avant est appliqué avec un décalage.
                 PlaceWindow(entry);
                 // Réservation zone de travail par moniteur (après Show : handle requis).
                 UpdateAppBar(entry, refitMaximized: true);
                 entry.Window.RefreshTrayIcons();
-                entry.Window.RefreshRunningWindows();
+                entry.Window.RefreshRunningWindowsForce();
             }
 
             // Barre native Windows 11 : masquage éventuel sur les moniteurs porteurs.

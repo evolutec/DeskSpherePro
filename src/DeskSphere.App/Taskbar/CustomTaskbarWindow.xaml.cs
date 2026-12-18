@@ -295,6 +295,18 @@ public partial class CustomTaskbarWindow : Window
         }
     }
 
+    private bool _pendingAppearanceRebuild;
+    private bool _layoutUpdatedHooked;
+
+    private void OnLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (!_pendingAppearanceRebuild) return;
+        var canvas = _iconsCanvas;
+        if (canvas is null || canvas.ActualWidth <= 0 || canvas.ActualHeight <= 0) return;
+        _pendingAppearanceRebuild = false;
+        RefreshRunningWindows(force: true);
+    }
+
     /// <summary>Applique forme, couleur, opacité et orientation, puis reconstruit le contenu.</summary>
     public void SetAppearance(TaskbarSettings settings)
     {
@@ -337,11 +349,23 @@ public partial class CustomTaskbarWindow : Window
         }
         RebuildLayout();
         RefreshRunningWindows(force: true);
+        if (!_layoutUpdatedHooked)
+        {
+            LayoutUpdated += OnLayoutUpdated;
+            _layoutUpdatedHooked = true;
+        }
+        if (_iconsCanvas is { ActualWidth: > 0, ActualHeight: > 0 })
+            _pendingAppearanceRebuild = false;
+        else
+            _pendingAppearanceRebuild = true;
         RefreshTrayIcons();
         ScheduleShapeRedraw();
     }
 
     public void RefreshRunningWindows() => RefreshRunningWindows(force: false);
+
+    /// <summary>Reconstruit immédiatement les icônes, y compris les placements Custom.</summary>
+    public void RefreshRunningWindowsForce() => RefreshRunningWindows(force: true);
 
     private void RefreshRunningWindows(bool force)
     {

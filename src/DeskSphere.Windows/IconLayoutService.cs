@@ -30,6 +30,7 @@ public sealed class IconLayoutService
     private const uint LvmGetItemPosition = LvmFirst + 16;
     private const uint LvmSetItemPosition = LvmFirst + 15;
     private const int LvsAutoArrange = 0x0100;
+    private const uint MONITORINFOF_PRIMARY = 0x1;
     private const int GwlStyle = -16;
 
     private const uint ProcessVmOperation = 0x0008;
@@ -95,6 +96,16 @@ public sealed class IconLayoutService
     private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowLong(IntPtr hWnd, int index);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_FRAMECHANGED = 0x0020;
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -283,6 +294,28 @@ public sealed class IconLayoutService
         if (enumerated && valid && monitors.Count > 0) return monitors;
         FileLog.Write("icons", "Énumération des écrans impossible");
         return null;
+    }
+
+    /// <summary>Périphérique de l'écran principal (flag MONITORINFOF_PRIMARY), ou le premier si absent.</summary>
+    public static string? GetPrimaryMonitorDevice()
+    {
+        var monitors = new Dictionary<string, MonitorInfo>(StringComparer.OrdinalIgnoreCase);
+        bool enumerated = EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, _, _) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>(), Device = string.Empty };
+            if (!GetMonitorInfo(monitor, ref info)) return false;
+            monitors[info.Device] = info;
+            return true;
+        }, IntPtr.Zero);
+        if (!enumerated) return null;
+
+        string? any = null;
+        foreach (var kv in monitors)
+        {
+            any ??= kv.Key;
+            if ((kv.Value.Flags & MONITORINFOF_PRIMARY) != 0) return kv.Key;
+        }
+        return any;
     }
 
     public bool AreLayoutMonitorsAvailable(IEnumerable<IconLayoutItem> items)
@@ -765,6 +798,70 @@ public sealed class IconLayoutService
         if (!placed)
             FileLog.Write("icons", $"Restauration individuelle incomplète : {item.ItemName}");
         return placed;
+    }
+
+    /// <summary>
+    /// Active/désactive « Réorganiser automatiquement » sur le bureau courant.
+    /// Le déplacement manuel depuis l'apercu a besoin du mode manuel : avec
+    /// l'auto-agencement actif, Explorer réorganise les icônes et la position
+    /// déposée n'est pas stable.
+    /// </summary>
+    public void SetAutoArrange(bool enabled)
+    {
+        var listView = FindDesktopListView();
+        if (listView == IntPtr.Zero) return;
+        int style = GetWindowLong(listView, GwlStyle);
+        bool has = (style & LvsAutoArrange) != 0;
+        if (has == enabled) return;
+        style = enabled ? (style | LvsAutoArrange) : (style & ~LvsAutoArrange);
+        if (Environment.Is64BitProcess)
+            SetWindowLongPtr(listView, GwlStyle, (IntPtr)style);
+        else
+            SetWindowLong(listView, GwlStyle, style);
+        SetWindowPos(listView, IntPtr.Zero, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        FileLog.Write("icons", $"Auto-agencement {(enabled ? "activé" : "désactivé")} pour le déplacement manuel");
+    }
+
+    /// <summary>
+    /// Déplace une icône du bureau virtuel actif vers une position en DIP (96 DPI),
+    /// à partir d'un dépôt dans l'apercu. Retourne true si la position est lue
+    /// sur le bureau après l'écriture. Désactive l'auto-agencement s'il est actif.
+    /// </summary>
+    public bool MoveIconLive(string itemName, double xDip, double yDip)
+    {
+        if (string.IsNullOrWhiteSpace(itemName)) return false;
+        var listView = FindDesktopListView();
+        if (listView == IntPtr.Zero) return false;
+
+        var current = SnapshotAuto()
+            .FirstOrDefault(i => string.Equals(i.ItemName, itemName, StringComparison.OrdinalIgnoreCase));
+        if (current is null) return false;
+
+        if (IsAutoArrangeEnabled(listView))
+            SetAutoArrange(false);
+
+        double scale = Math.Max(1, current.Dpi) / 96.0;
+        int x = (int)Math.Round(xDip * scale);
+        int y = (int)Math.Round(yDip * scale);
+        if (x < short.MinValue || x > short.MaxValue || y < short.MinValue || y > short.MaxValue)
+            return false;
+
+        var targets = ToViewCoordinates(listView, new[] { current with { PosX = x, PosY = y } });
+        if (targets is null) return false;
+
+        var indexByName = SnapshotNameIndex(listView, out string? duplicate);
+        if (duplicate is not null || !indexByName.TryGetValue(itemName, out int index))
+            return false;
+
+        SetItemPosition(listView, index, targets[0].PosX, targets[0].PosY);
+
+        // Vérification courte : Explorer peut traiter le message avec un délai.
+        Thread.Sleep(60);
+        var after = SnapshotAuto();
+        var moved = after.FirstOrDefault(i => string.Equals(i.ItemName, itemName, StringComparison.OrdinalIgnoreCase));
+        if (moved is null) return false;
+        return Math.Abs(moved.PosX - x) <= 3 && Math.Abs(moved.PosY - y) <= 3;
     }
 
     private Dictionary<string, int> SnapshotNameIndex(IntPtr listView, out string? duplicateName)
