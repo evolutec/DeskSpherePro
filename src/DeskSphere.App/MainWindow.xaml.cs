@@ -90,6 +90,7 @@ public partial class MainWindow : Window
     private bool _isSettingsOpen;
     private bool _isStateOpen;
     private bool _isProfileOpen;
+    private bool _isDesktopSettingsOpen;
     public ObservableCollection<WallpaperItem> AvailableWallpapers { get; } = new();
 
     // DwmSetWindowAttribute pour colorer la barre de titre (Windows 10 2004+ / 11)
@@ -154,9 +155,10 @@ public partial class MainWindow : Window
             CloseProfilePanel();
         };
 
-        DesktopPreview.WallpaperClicked += (_, _) => OpenWallpaperSettingsDialog();
-        DesktopPreview.IconsClicked += (_, _) => OpenIconsSettingsDialog();
-        DesktopPreview.TaskbarClicked += (_, _) => OpenTaskbarSettingsDialog();
+        DesktopPreview.WallpaperClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Wallpaper);
+        DesktopPreview.IconsClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Icons);
+        DesktopPreview.TaskbarClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Taskbar);
+        DesktopSettingsOverlay.CloseRequested += (_, _) => CloseDesktopSettingsPanel();
 
         // Glisser-déposer dans l'apercu : le déplacement est répercuté en direct
         // sur le bureau virtuel / la barre réelle du profil affiché (profil actif).
@@ -1606,37 +1608,124 @@ public partial class MainWindow : Window
         RefreshDesktopPreview();
     }
 
-    // --- Modales de configuration ---
+    // --- Panneau latéral d'édition du bureau (remplace les anciennes modales Window) ---
+
+    private void OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode mode)
+    {
+        if (_selected is null) return;
+
+        if (_isSettingsOpen) CloseSettingsPanel();
+        if (_isStateOpen) CloseStatePanel();
+        if (_isProfileOpen) CloseProfilePanel();
+
+        DesktopSettingsOverlay.Configure(
+            this,
+            _store,
+            _selected,
+            _iconVisibility,
+            _folders,
+            ExtractIconImage,
+            _taskbarSettings,
+            settings =>
+            {
+                _taskbarSettings = settings;
+                RefreshDesktopPreview();
+            });
+
+        DesktopSettingsOverlay.SetView(mode);
+
+        if (!_isDesktopSettingsOpen)
+        {
+            _isDesktopSettingsOpen = true;
+            OpenDesktopSettingsPanelLayout();
+        }
+        else
+        {
+            DesktopSettingsOverlay.SetView(mode);
+        }
+    }
+
+    private void CloseDesktopSettingsPanel()
+    {
+        if (!_isDesktopSettingsOpen) return;
+        _isDesktopSettingsOpen = false;
+        CloseDesktopSettingsPanelLayout();
+    }
+
+    /// <summary>Ouvre le panneau latéral droit : aperçu 2/3, panneau 1/3, coulissement depuis la droite.</summary>
+    private void OpenDesktopSettingsPanelLayout()
+    {
+        double width = MainContentHost.ActualWidth > 0
+            ? MainContentHost.ActualWidth
+            : Math.Max(400, ActualWidth - 280);
+
+        DesktopSettingsContainer.Visibility = Visibility.Visible;
+
+        // Répartition 2/3 aperçu, 1/3 panneau (la colonne du panneau pousse l'aperçu)
+        PreviewColumn.Width = new GridLength(2, GridUnitType.Star);
+        DesktopSettingsColumn.Width = new GridLength(1, GridUnitType.Star);
+
+        DesktopSettingsSlideTransform.X = width;
+        var animation = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = width,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(280),
+            EasingFunction = new System.Windows.Media.Animation.CubicEase
+            {
+                EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+            }
+        };
+        DesktopSettingsSlideTransform.BeginAnimation(
+            System.Windows.Media.TranslateTransform.XProperty, animation);
+    }
+
+    private void CloseDesktopSettingsPanelLayout()
+    {
+        double width = MainContentHost.ActualWidth > 0
+            ? MainContentHost.ActualWidth
+            : Math.Max(400, ActualWidth - 280);
+
+        var animation = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = DesktopSettingsSlideTransform.X,
+            To = width,
+            Duration = TimeSpan.FromMilliseconds(220),
+            EasingFunction = new System.Windows.Media.Animation.CubicEase
+            {
+                EasingMode = System.Windows.Media.Animation.EasingMode.EaseIn
+            }
+        };
+        animation.Completed += (_, _) =>
+        {
+            DesktopSettingsContainer.Visibility = Visibility.Collapsed;
+            DesktopSettingsSlideTransform.BeginAnimation(
+                System.Windows.Media.TranslateTransform.XProperty, null);
+            DesktopSettingsSlideTransform.X = 0;
+
+            // Réduction : aperçu reprend tout l'espace, panneau masqué
+            PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
+            DesktopSettingsColumn.Width = new GridLength(0);
+        };
+        DesktopSettingsSlideTransform.BeginAnimation(
+            System.Windows.Media.TranslateTransform.XProperty, animation);
+    }
+
+    // --- Anciennes modales conservées comme compatibilité si besoin ---
 
     private void OpenWallpaperSettingsDialog()
     {
-        if (_selected is null) return;
-        var dlg = new WallpaperSettingsDialog(this, _selected);
-        dlg.Owner = this;
-        dlg.ShowDialog();
+        OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Wallpaper);
     }
 
     private void OpenIconsSettingsDialog()
     {
-        if (_selected is null) return;
-        var dlg = new IconsSettingsDialog(_store, _selected, _iconVisibility, _folders, ExtractIconImage);
-        dlg.Owner = this;
-        if (dlg.ShowDialog() == true)
-        {
-            RefreshDesktopPreview();
-        }
+        OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Icons);
     }
 
     private void OpenTaskbarSettingsDialog()
     {
-        if (_selected is null) return;
-        var dlg = new TaskbarSettingsDialog(_store, _selected, _taskbarSettings, ExtractIconImage, settings =>
-        {
-            _taskbarSettings = settings;
-            RefreshDesktopPreview();
-        });
-        dlg.Owner = this;
-        dlg.ShowDialog();
+        OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Taskbar);
     }
 
     // ---------- Barre des tâches custom (phase 2) ----------
@@ -2307,6 +2396,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            AvailableWallpapers.Clear();
             // Dossier Assets/Wallpapers à côté de l'exécutable (fonds fournis)
             var exeDir = Path.GetDirectoryName(AppContext.BaseDirectory) ?? AppContext.BaseDirectory;
             var bundledDir = Path.Combine(exeDir, "Assets", "Wallpapers");
@@ -2455,7 +2545,16 @@ public partial class MainWindow : Window
         _store.UpsertProfile(profile);
     }
 
+    /// <summary>Recharge le catalogue des fonds d'écran (vide d'abord). Utilisé par le panneau d'édition si le catalogue est vide.</summary>
+    public void ReloadAvailableWallpapers()
+    {
+        try { LoadAvailableWallpapers(); }
+        catch (Exception ex) { FileLog.Write("wallpapers", $"Rechargement catalogue échoué : {ex.Message}"); }
+    }
+
     /// <summary>Décode la miniature (cache WallpaperThumbs) en arrière-plan et l'assigne à l'item dès qu'elle est prête.</summary>
+    public void PreloadWallpaperThumbnailPublic(WallpaperItem item) => PreloadWallpaperThumbnail(item);
+
     private void PreloadWallpaperThumbnail(WallpaperItem item)
     {
         _ = Task.Run(async () =>

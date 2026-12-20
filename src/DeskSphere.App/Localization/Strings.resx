@@ -306,4 +306,6 @@
   <data name="Taskbar_UnpinApp" xml:space="preserve"><value>Unpin from the DeskSphere taskbar</value></data>
   <data name="Taskbar_MinimizeWindow" xml:space="preserve"><value>Minimize window</value></data>
   <data name="Taskbar_CloseWindow" xml:space="preserve"><value>Close window</value></data>
+  <data name="Panel_DesktopSettings" xml:space="preserve"><value>Desktop Settings</value></data>
+  <data name="DesktopSettings_Intro" xml:space="preserve"><value>Edit the wallpaper, desktop icons or taskbar for the selected profile. Changes apply instantly to the preview.</value></data>
 </root>

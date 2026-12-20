@@ -99,63 +99,79 @@
 
         <!-- ================= CONTENU PRINCIPAL ================= -->
         <Grid x:Name="MainContentHost" Grid.Column="1" ClipToBounds="True">
-            <Border Background="Transparent" Padding="28,28,28,28">
-            <DockPanel>
-                <!-- Barre de statut en bas -->
-                <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Style="{StaticResource Ds.Text.Body}"
-                           Foreground="{DynamicResource DsMuted}" Margin="0,16,0,0" Text="{loc:Loc Status_Ready}" FontSize="12" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="PreviewColumn" Width="*" />
+                    <ColumnDefinition x:Name="DesktopSettingsColumn" Width="0" />
+                </Grid.ColumnDefinitions>
 
-                <!-- Aperçu plein écran du bureau sélectionné -->
-                <Border Background="Transparent">
-                    <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-                            <TextBlock Text="Cliquez sur le fond d'écran, les icônes ou la barre des tâches pour personnaliser"
-                                       DockPanel.Dock="Right"
-                                       Style="{StaticResource Ds.Text.Body}"
-                                       Foreground="{DynamicResource DsMuted}"
-                                       FontSize="12"
-                                       VerticalAlignment="Center" />
+                <!-- Aperçu (2/3 quand le panneau est ouvert) -->
+                <Border x:Name="PreviewColumnBorder" Grid.Column="0" Background="Transparent" Padding="28,28,28,28">
+                <DockPanel>
+                    <!-- Barre de statut en bas -->
+                    <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Style="{StaticResource Ds.Text.Body}"
+                               Foreground="{DynamicResource DsMuted}" Margin="0,16,0,0" Text="{loc:Loc Status_Ready}" FontSize="12" />
+
+                    <!-- Aperçu plein écran du bureau sélectionné -->
+                    <Border Background="Transparent">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <TextBlock Text="Cliquez sur le fond d'écran, les icônes ou la barre des tâches pour personnaliser"
+                                           DockPanel.Dock="Right"
+                                           Style="{StaticResource Ds.Text.Body}"
+                                           Foreground="{DynamicResource DsMuted}"
+                                           FontSize="12"
+                                           VerticalAlignment="Center" />
                             <TextBlock x:Name="PreviewProfileTitle"
                                        Text="Aperçu du bureau"
                                        Style="{StaticResource Ds.Text.Heading}"
                                        FontSize="18"
                                        VerticalAlignment="Center" />
+                            </DockPanel>
+                            <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False" HorizontalAlignment="Stretch">
+                                <Button Content="Appliquer"
+                                        Style="{StaticResource Ds.Button.Primary}"
+                                        HorizontalAlignment="Center"
+                                        MinWidth="130"
+                                        Click="ApplyPreviewSettings_Click" />
+                            </DockPanel>
+                            <local:DesktopPreviewControl x:Name="DesktopPreview" VerticalAlignment="Stretch" />
                         </DockPanel>
-                        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False" HorizontalAlignment="Stretch">
-                            <Button Content="Appliquer"
-                                    Style="{StaticResource Ds.Button.Primary}"
-                                    HorizontalAlignment="Center"
-                                    MinWidth="130"
-                                    Click="ApplyPreviewSettings_Click" />
-                        </DockPanel>
-                        <local:DesktopPreviewControl x:Name="DesktopPreview" VerticalAlignment="Stretch" />
-                    </DockPanel>
+                    </Border>
+                </DockPanel>
                 </Border>
-            </DockPanel>
-        </Border>
 
-            <!-- Panneau Profil intégré (création via + ou édition via ⋮) -->
-            <Grid x:Name="ProfileOverlayContainer" Visibility="Collapsed" Panel.ZIndex="5">
-                <Grid.RenderTransform>
-                    <TranslateTransform x:Name="ProfileSlideTransform" />
-                </Grid.RenderTransform>
-                <local:ProfilePanel x:Name="ProfileOverlay" />
-            </Grid>
+                <!-- Panneau d'édition bureau (1/3), coulissant depuis la droite -->
+                <Grid x:Name="DesktopSettingsContainer" Grid.Column="1" Panel.ZIndex="10" Visibility="Collapsed">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="DesktopSettingsSlideTransform" />
+                    </Grid.RenderTransform>
+                    <local:DesktopSettingsPanel x:Name="DesktopSettingsOverlay" />
+                </Grid>
 
-            <!-- Panneau État global intégré (coulisse depuis sous la sidebar jusqu'au bord droit) -->
-            <Grid x:Name="StateOverlayContainer" Visibility="Collapsed" Panel.ZIndex="5">
-                <Grid.RenderTransform>
-                    <TranslateTransform x:Name="StateSlideTransform" />
-                </Grid.RenderTransform>
-                <local:StatePanel x:Name="StateOverlay" />
-            </Grid>
+                <!-- Panneau Profil intégré (création via + ou édition via ⋮) -->
+                <Grid x:Name="ProfileOverlayContainer" Grid.Column="0" Grid.ColumnSpan="2" Visibility="Collapsed" Panel.ZIndex="5">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="ProfileSlideTransform" />
+                    </Grid.RenderTransform>
+                    <local:ProfilePanel x:Name="ProfileOverlay" />
+                </Grid>
 
-            <!-- Panneau Paramètres intégré (coulisse depuis sous la sidebar jusqu'au bord droit) -->
-            <Grid x:Name="SettingsOverlayContainer" Visibility="Collapsed" Panel.ZIndex="5">
-                <Grid.RenderTransform>
-                    <TranslateTransform x:Name="SettingsSlideTransform" />
-                </Grid.RenderTransform>
-                <local:SettingsPanel x:Name="SettingsOverlay" />
+                <!-- Panneau État global intégré (coulisse depuis sous la sidebar jusqu'au bord droit) -->
+                <Grid x:Name="StateOverlayContainer" Grid.Column="0" Grid.ColumnSpan="2" Visibility="Collapsed" Panel.ZIndex="5">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="StateSlideTransform" />
+                    </Grid.RenderTransform>
+                    <local:StatePanel x:Name="StateOverlay" />
+                </Grid>
+
+                <!-- Panneau Paramètres intégré (coulisse depuis sous la sidebar jusqu'au bord droit) -->
+                <Grid x:Name="SettingsOverlayContainer" Grid.Column="0" Grid.ColumnSpan="2" Visibility="Collapsed" Panel.ZIndex="5">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="SettingsSlideTransform" />
+                    </Grid.RenderTransform>
+                    <local:SettingsPanel x:Name="SettingsOverlay" />
+                </Grid>
             </Grid>
         </Grid>
     </Grid>
