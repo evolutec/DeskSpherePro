@@ -35,6 +35,8 @@ public partial class MainWindow : Window
     private readonly TaskbarHost _taskbarHost;
     /// <summary>Réglages de barre affichés dans l'onglet = ceux du profil SÉLECTIONNÉ dans la liste (édition).</summary>
     private TaskbarSettings _taskbarSettings = TaskbarSettings.Default();
+    /// <summary>Réglages de notifications affichés dans l'onglet = ceux du profil SÉLECTIONNÉ dans la liste (édition).</summary>
+    private NotificationSettings _notificationSettings = NotificationSettings.Default();
     /// <summary>Slug du profil en cours d'édition dans l'onglet barre (null = globaux).</summary>
     private string? _taskbarProfileSlug;
     /// <summary>Réglages de barre du profil ACTIF, réellement appliqués à l'écran par l'hôte.</summary>
@@ -158,6 +160,7 @@ public partial class MainWindow : Window
         DesktopPreview.WallpaperClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Wallpaper);
         DesktopPreview.IconsClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Icons);
         DesktopPreview.TaskbarClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Taskbar);
+        DesktopPreview.NotificationsClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Notifications);
         DesktopSettingsOverlay.CloseRequested += (_, _) => CloseDesktopSettingsPanel();
 
         // Glisser-déposer dans l'apercu : le déplacement est répercuté en direct
@@ -1630,6 +1633,12 @@ public partial class MainWindow : Window
             {
                 _taskbarSettings = settings;
                 RefreshDesktopPreview();
+            },
+            _notificationSettings,
+            settings =>
+            {
+                _notificationSettings = settings;
+                RefreshDesktopPreview();
             });
 
         DesktopSettingsOverlay.SetView(mode);
@@ -1648,6 +1657,8 @@ public partial class MainWindow : Window
     private void CloseDesktopSettingsPanel()
     {
         if (!_isDesktopSettingsOpen) return;
+        // Sauvegarde persistante de toutes les modifications du panneau (wallpaper, icônes, taskbar, notifications).
+        DesktopSettingsOverlay.SaveAllSettings();
         _isDesktopSettingsOpen = false;
         CloseDesktopSettingsPanelLayout();
     }
@@ -1726,6 +1737,11 @@ public partial class MainWindow : Window
     private void OpenTaskbarSettingsDialog()
     {
         OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Taskbar);
+    }
+
+    private void OpenNotificationsSettingsDialog()
+    {
+        OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Notifications);
     }
 
     // ---------- Barre des tâches custom (phase 2) ----------

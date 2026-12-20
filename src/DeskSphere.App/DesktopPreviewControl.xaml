@@ -1,6 +1,7 @@
 <UserControl x:Class="DeskSphere.App.DesktopPreviewControl"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:DeskSphere.App.Localization"
              HorizontalAlignment="Stretch"
              VerticalAlignment="Stretch">
     <Border CornerRadius="12"
@@ -54,6 +55,24 @@
                         <Grid x:Name="PreviewTaskbarInner">
                             <!-- Contenu généré dynamiquement selon Position / Alignment / Shape -->
                         </Grid>
+                    </Border>
+
+                    <!-- Zone de notification (tray) : clic droit ouvre le panneau de customisation notifications -->
+                    <Border x:Name="NotificationsHost"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Width="120" Height="40"
+                            Margin="12"
+                            Cursor="Hand"
+                            Background="#1AFFFFFF"
+                            CornerRadius="8"
+                            MouseRightButtonUp="NotificationsHost_MouseRightButtonUp"
+                            ToolTip="{loc:Loc Notifications_Tooltip}">
+                        <TextBlock Text="🔔"
+                                   FontSize="16"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource DsForeground}" />
                     </Border>
                 </Grid>
 

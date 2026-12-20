@@ -203,3 +203,79 @@ public static class TaskbarSettingsStore
         File.Move(tmp, file, overwrite: true);
     }
 }
+
+/// <summary>Réglages des bannières de notification DeskSphere.</summary>
+public sealed class NotificationSettings
+{
+    public bool Enabled { get; set; } = true;
+    public bool Sound { get; set; } = true;
+    public bool Banners { get; set; } = true;
+    public NotificationPosition Position { get; set; } = NotificationPosition.BottomRight;
+    public int MaxSimultaneous { get; set; } = 5;
+    public int DurationSeconds { get; set; } = 10;
+    public int OpacityPercent { get; set; } = 85;
+    public NotificationAnimation Animation { get; set; } = NotificationAnimation.Slide;
+
+    public static NotificationSettings Default() => new();
+}
+
+/// <summary>Bord/coin d'écran où apparaissent les bannières de notification.</summary>
+public enum NotificationPosition
+{
+    BottomRight,
+    BottomLeft,
+    TopRight,
+    TopLeft,
+}
+
+/// <summary>Animation d'apparition d'une bannière de notification.</summary>
+public enum NotificationAnimation
+{
+    Slide,
+    Fade,
+    None,
+}
+
+/// <summary>Lecture/écriture JSON des <see cref="NotificationSettings"/>.</summary>
+public static class NotificationSettingsStore
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static string DefaultPath => Path.Combine(DeskPaths.Root, "Taskbar", "notifications.json");
+
+    public static string GetPathForProfile(string? profileSlug = null)
+    {
+        if (string.IsNullOrWhiteSpace(profileSlug))
+            return DefaultPath;
+        return Path.Combine(Path.GetDirectoryName(DefaultPath)!, $"notifications-{profileSlug}.json");
+    }
+
+    public static NotificationSettings Load(string? path = null, string? profileSlug = null)
+    {
+        string file = path ?? GetPathForProfile(profileSlug);
+        try
+        {
+            if (!File.Exists(file)) return NotificationSettings.Default();
+            var settings = JsonSerializer.Deserialize<NotificationSettings>(File.ReadAllText(file), Options);
+            if (settings is null) return NotificationSettings.Default();
+            return settings;
+        }
+        catch
+        {
+            return NotificationSettings.Default();
+        }
+    }
+
+    public static void Save(NotificationSettings settings, string? path = null)
+    {
+        string file = path ?? GetPathForProfile(null);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        string tmp = file + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(settings, Options));
+        File.Move(tmp, file, overwrite: true);
+    }
+}

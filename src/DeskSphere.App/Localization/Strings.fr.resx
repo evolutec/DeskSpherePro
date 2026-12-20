@@ -308,4 +308,23 @@
   <data name="Taskbar_CloseWindow" xml:space="preserve"><value>Fermer la fenêtre</value></data>
   <data name="Panel_DesktopSettings" xml:space="preserve"><value>Paramètres du bureau</value></data>
   <data name="DesktopSettings_Intro" xml:space="preserve"><value>Modifiez le fond d'écran, les icônes du bureau ou la barre des tâches du profil sélectionné. Les changements s'appliquent instantanément à l'aperçu.</value></data>
+  <data name="Notifications_Heading" xml:space="preserve"><value>Notifications</value></data>
+  <data name="Notifications_Intro" xml:space="preserve"><value>Configurez les bannières de notification pour le profil sélectionné.</value></data>
+  <data name="Notifications_Tooltip" xml:space="preserve"><value>Personnaliser les notifications (clic droit)</value></data>
+  <data name="Notifications_General" xml:space="preserve"><value>Général</value></data>
+  <data name="Notifications_Enable" xml:space="preserve"><value>Activer les notifications</value></data>
+  <data name="Notifications_Sound" xml:space="preserve"><value>Jouer le son de notification</value></data>
+  <data name="Notifications_Banners" xml:space="preserve"><value>Afficher les bannières</value></data>
+  <data name="Notifications_Position" xml:space="preserve"><value>Position</value></data>
+  <data name="Notifications_PosBottomRight" xml:space="preserve"><value>Bas droit</value></data>
+  <data name="Notifications_PosBottomLeft" xml:space="preserve"><value>Bas gauche</value></data>
+  <data name="Notifications_PosTopRight" xml:space="preserve"><value>Haut droit</value></data>
+  <data name="Notifications_PosTopLeft" xml:space="preserve"><value>Haut gauche</value></data>
+  <data name="Notifications_MaxCount" xml:space="preserve"><value>Nombre max simultané</value></data>
+  <data name="Notifications_Duration" xml:space="preserve"><value>Durée</value></data>
+  <data name="Notifications_Opacity" xml:space="preserve"><value>Opacité</value></data>
+  <data name="Notifications_Animation" xml:space="preserve"><value>Animation d'apparition</value></data>
+  <data name="Notifications_AnimSlide" xml:space="preserve"><value>Glisser</value></data>
+  <data name="Notifications_AnimFade" xml:space="preserve"><value>Estomper</value></data>
+  <data name="Notifications_AnimNone" xml:space="preserve"><value>Aucune</value></data>
 </root>

@@ -13,35 +13,42 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- En-tête du panneau -->
-            <DockPanel Grid.Row="0" Margin="0,0,0,12">
-                <Button x:Name="CloseButton"
-                        DockPanel.Dock="Right"
-                        Content="✕"
-                        FontSize="15"
-                        FontWeight="SemiBold"
-                        Width="34"
-                        Height="34"
-                        Padding="0"
-                        Margin="0"
-                        Style="{StaticResource Ds.Button.Ghost}"
-                        ToolTip="{loc:Loc Common_Close}"
-                        AutomationProperties.Name="{loc:Loc Common_Close}"
-                        Click="CloseButton_Click" />
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="PanelTitle"
-                               Text="{loc:Loc Panel_DesktopSettings}"
-                               Style="{StaticResource Ds.Text.Heading}"
-                               FontSize="20"
-                               Margin="0" />
-                    <TextBlock x:Name="PanelSubtitle"
-                               Text="{loc:Loc DesktopSettings_Intro}"
-                               Style="{StaticResource Ds.Text.Subheading}"
-                               FontSize="13.5"
-                               TextWrapping="Wrap"
-                               Margin="0" />
-                </StackPanel>
-            </DockPanel>
+            <!-- En-tête du panneau : titre + description, avec une très légère bordure blanche de séparation -->
+            <Border Grid.Row="0"
+                    Margin="0,0,0,12"
+                    Padding="16,8,16,12"
+                    BorderThickness="0,0,0,1"
+                    BorderBrush="#1FFFFFFF"
+                    SnapsToDevicePixels="True">
+                <DockPanel Margin="0">
+                    <Button x:Name="CloseButton"
+                            DockPanel.Dock="Right"
+                            Content="✕"
+                            FontSize="15"
+                            FontWeight="SemiBold"
+                            Width="34"
+                            Height="34"
+                            Padding="0"
+                            Margin="0"
+                            Style="{StaticResource Ds.Button.Ghost}"
+                            ToolTip="{loc:Loc Common_Close}"
+                            AutomationProperties.Name="{loc:Loc Common_Close}"
+                            Click="CloseButton_Click" />
+                    <StackPanel VerticalAlignment="Center" Margin="16,0,16,0">
+                        <TextBlock x:Name="PanelTitle"
+                                   Text="{loc:Loc Panel_DesktopSettings}"
+                                   Style="{StaticResource Ds.Text.Heading}"
+                                   FontSize="20"
+                                   Margin="0" />
+                        <TextBlock x:Name="PanelSubtitle"
+                                   Text="{loc:Loc DesktopSettings_Intro}"
+                                   Style="{StaticResource Ds.Text.Subheading}"
+                                   FontSize="13.5"
+                                   TextWrapping="Wrap"
+                                   Margin="0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
 
             <!-- Contenu scrollable : barre de défilement cachée, molette active -->
             <ScrollViewer Grid.Row="1"
@@ -60,107 +67,109 @@
                             Visibility="Collapsed"
                             Style="{StaticResource Ds.Card}"
                             Margin="0,0,0,16"
-                            Padding="16"
+                            Padding="0"
                             BorderThickness="0"
                             BorderBrush="Transparent"
                             Background="Transparent">
-                        <StackPanel>
-                            <TextBlock Text="{loc:Loc Wallpaper_AvailableHeading}"
-                                       Style="{StaticResource Ds.Text.Subheading}"
-                                       FontSize="15"
-                                       Margin="0,0,0,8" />
-                            <DockPanel Margin="0,0,0,10">
-                                <Button x:Name="AddWallpaperButton"
-                                        DockPanel.Dock="Right"
-                                        Padding="14,8"
-                                        VerticalAlignment="Center"
-                                        Margin="0"
-                                        Style="{StaticResource Ds.Button.Primary}"
-                                        ToolTip="{loc:Loc Tooltip_AddWallpaper}"
-                                        Click="AddWallpaper_Click"
-                                        AutomationProperties.Name="{loc:Loc Tooltip_AddWallpaper}"
-                                        FontSize="13"
-                                        FontWeight="SemiBold">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="13"
-                                                   VerticalAlignment="Center" Margin="0,0,8,0" />
-                                        <TextBlock Text="{loc:Loc Tooltip_AddWallpaper}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                                <TextBlock Text="{loc:Loc Wallpaper_CatalogHint}"
-                                           Style="{StaticResource Ds.Text.Body}"
-                                           Foreground="{DynamicResource DsMuted}"
-                                           FontSize="11.5"
-                                           VerticalAlignment="Center" />
-                            </DockPanel>
-                            <ItemsControl x:Name="WallpaperCatalog"
-                                          Background="Transparent"
-                                          HorizontalAlignment="Left"
-                                          Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
-                                          Margin="0,8,0,0">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button x:Name="WallpaperThumbButton"
-                                                Click="WallpaperThumbnail_Click"
-                                                Tag="{Binding FullPath}"
-                                                Margin="0,0,10,10"
-                                                Padding="0">
-                                            <Grid>
-                                                <StackPanel Orientation="Vertical">
-                                                    <Border Width="160" Height="90"
-                                                            Background="{DynamicResource DsPanel}">
-                                                        <Image Source="{Binding Thumbnail}"
-                                                               Width="160" Height="90"
-                                                               Stretch="UniformToFill" />
-                                                    </Border>
-                                                    <TextBlock Text="{Binding Title}"
-                                                               HorizontalAlignment="Center"
-                                                               Margin="0,4,0,0"
-                                                               ToolTip="{Binding DisplayName}"
-                                                               FontSize="10"
-                                                               Foreground="{DynamicResource DsForeground}"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                                <Button Tag="{Binding}"
-                                                        Click="WallpaperOptions_Click"
-                                                        Style="{StaticResource Ds.Button.Ghost}"
-                                                        Width="22" Height="22"
-                                                        Padding="0"
-                                                        Margin="0,2,2,0"
-                                                        HorizontalAlignment="Right"
-                                                        VerticalAlignment="Top"
-                                                        ToolTip="{loc:Loc Tooltip_WallpaperOptions}"
-                                                        AutomationProperties.Name="{loc:Loc Tooltip_WallpaperOptions}">
-                                                    <TextBlock Text="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="10"
-                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Button>
-                                            </Grid>
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource Ds.Button.Ghost}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                        <StackPanel Margin="0">
+                            <!-- Card : bouton ajouter -->
+                            <Border Style="{StaticResource Ds.Card}"
+                                    Margin="0,0,0,12"
+                                    Padding="16"
+                                    BorderThickness="0">
+                                <StackPanel>
+                                    <Button x:Name="AddWallpaperButton"
+                                            Padding="14,8"
+                                            VerticalAlignment="Center"
+                                            Margin="0"
+                                            HorizontalAlignment="Left"
+                                            Style="{StaticResource Ds.Button.Primary}"
+                                            ToolTip="{loc:Loc Tooltip_AddWallpaper}"
+                                            Click="AddWallpaper_Click"
+                                            AutomationProperties.Name="{loc:Loc Tooltip_AddWallpaper}"
+                                            FontSize="13"
+                                            FontWeight="SemiBold">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="13"
+                                                       VerticalAlignment="Center" Margin="0,0,8,0" />
+                                            <TextBlock Text="{loc:Loc Tooltip_AddWallpaper}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Card : grille des fonds d'écran -->
+                            <Border Style="{StaticResource Ds.Card}"
+                                    Margin="0,0,0,16"
+                                    Padding="16"
+                                    BorderThickness="0">
+                                <ItemsControl x:Name="WallpaperCatalog"
+                                              Background="Transparent"
+                                              HorizontalAlignment="Left"
+                                              Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}"
+                                              Margin="0">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button x:Name="WallpaperThumbButton"
+                                                    Click="WallpaperThumbnail_Click"
+                                                    Tag="{Binding FullPath}"
+                                                    Margin="0,0,10,10"
+                                                    Padding="0">
+                                                <Grid>
+                                                    <StackPanel Orientation="Vertical">
+                                                        <Border Width="160" Height="90"
+                                                                Background="{DynamicResource DsPanel}">
+                                                            <Image Source="{Binding Thumbnail}"
+                                                                   Width="160" Height="90"
+                                                                   Stretch="UniformToFill" />
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Title}"
+                                                                   HorizontalAlignment="Center"
+                                                                   Margin="0,4,0,0"
+                                                                   ToolTip="{Binding DisplayName}"
+                                                                   FontSize="10"
+                                                                   Foreground="{DynamicResource DsForeground}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <Button Tag="{Binding}"
+                                                            Click="WallpaperOptions_Click"
+                                                            Style="{StaticResource Ds.Button.Ghost}"
+                                                            Width="22" Height="22"
+                                                            Padding="0"
+                                                            Margin="0,2,2,0"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Top"
+                                                            ToolTip="{loc:Loc Tooltip_WallpaperOptions}"
+                                                            AutomationProperties.Name="{loc:Loc Tooltip_WallpaperOptions}">
+                                                        <TextBlock Text="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="10"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Button>
+                                                </Grid>
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource Ds.Button.Ghost}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
 
                             <!-- Sélection manuelle du chemin (optionnelle) -->
                             <Border Style="{StaticResource Ds.Card}"
-                                    Margin="0,16,0,0"
+                                    Margin="0,0,0,0"
                                     Padding="12"
                                     BorderThickness="0"
-                                    BorderBrush="Transparent"
-                                    Background="Transparent"
                                     Visibility="Collapsed">
                                 <StackPanel>
                                     <TextBlock Text="{loc:Loc Wallpaper_FileLabel}"
@@ -517,6 +526,146 @@
                                                Margin="0,4,0,0"
                                                Foreground="{DynamicResource DsMuted}"
                                                FontSize="10.5" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- === VUE : NOTIFICATIONS === -->
+                    <Border x:Name="NotificationsView"
+                            Visibility="Collapsed"
+                            Style="{StaticResource Ds.Card}"
+                            Margin="0,0,0,16"
+                            Padding="16"
+                            BorderThickness="0"
+                            BorderBrush="Transparent"
+                            Background="Transparent">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Loc Notifications_Heading}"
+                                       Style="{StaticResource Ds.Text.Subheading}"
+                                       FontSize="15"
+                                       Margin="0,0,0,10" />
+
+                            <!-- Général -->
+                            <Border Style="{StaticResource Ds.Card}"
+                                    Margin="0,0,0,12"
+                                    Padding="12"
+                                    BorderThickness="0"
+                                    BorderBrush="Transparent"
+                                    Background="Transparent">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Notifications_General}"
+                                               Style="{StaticResource Ds.Text.Label}"
+                                               Margin="0,0,0,8" />
+                                    <CheckBox x:Name="NotificationsEnabledCheck"
+                                              Content="{loc:Loc Notifications_Enable}"
+                                              Style="{StaticResource Ds.Input.Check}"
+                                              Margin="0,0,0,8"
+                                              Checked="NotificationsEnabledCheck_Changed"
+                                              Unchecked="NotificationsEnabledCheck_Changed" />
+                                    <CheckBox x:Name="NotificationsSoundCheck"
+                                              Content="{loc:Loc Notifications_Sound}"
+                                              Style="{StaticResource Ds.Input.Check}"
+                                              Margin="0,0,0,8"
+                                              Checked="NotificationsSoundCheck_Changed"
+                                              Unchecked="NotificationsSoundCheck_Changed" />
+                                    <CheckBox x:Name="NotificationsBannersCheck"
+                                              Content="{loc:Loc Notifications_Banners}"
+                                              Style="{StaticResource Ds.Input.Check}"
+                                              Margin="0,0,0,8"
+                                              Checked="NotificationsBannersCheck_Changed"
+                                              Unchecked="NotificationsBannersCheck_Changed" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Position et comportement -->
+                            <Border Style="{StaticResource Ds.Card}"
+                                    Margin="0,0,0,12"
+                                    Padding="12"
+                                    BorderThickness="0"
+                                    BorderBrush="Transparent"
+                                    Background="Transparent">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                        <TextBlock Text="{loc:Loc Notifications_Position}"
+                                                   Style="{StaticResource Ds.Text.Label}"
+                                                   Margin="0,0,0,6" />
+                                        <ComboBox x:Name="NotificationsPositionCombo"
+                                                  Style="{StaticResource Ds.Input.Combo}"
+                                                  Margin="0,0,0,8"
+                                                  SelectionChanged="NotificationsPositionCombo_SelectionChanged">
+                                            <ComboBoxItem Content="{loc:Loc Notifications_PosBottomRight}" />
+                                            <ComboBoxItem Content="{loc:Loc Notifications_PosBottomLeft}" />
+                                            <ComboBoxItem Content="{loc:Loc Notifications_PosTopRight}" />
+                                            <ComboBoxItem Content="{loc:Loc Notifications_PosTopLeft}" />
+                                        </ComboBox>
+                                        <TextBlock Text="{loc:Loc Notifications_MaxCount}"
+                                                   Style="{StaticResource Ds.Text.Label}"
+                                                   Margin="0,8,0,6" />
+                                        <ComboBox x:Name="NotificationsMaxCountCombo"
+                                                  Style="{StaticResource Ds.Input.Combo}"
+                                                  Margin="0,0,0,4"
+                                                  SelectionChanged="NotificationsMaxCountCombo_SelectionChanged">
+                                            <ComboBoxItem Content="3" />
+                                            <ComboBoxItem Content="5" />
+                                            <ComboBoxItem Content="10" />
+                                            <ComboBoxItem Content="20" />
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                        <TextBlock Text="{loc:Loc Notifications_Duration}"
+                                                   Style="{StaticResource Ds.Text.Label}"
+                                                   Margin="0,0,0,6" />
+                                        <ComboBox x:Name="NotificationsDurationCombo"
+                                                  Style="{StaticResource Ds.Input.Combo}"
+                                                  Margin="0,0,0,8"
+                                                  SelectionChanged="NotificationsDurationCombo_SelectionChanged">
+                                            <ComboBoxItem Content="5 secondes" />
+                                            <ComboBoxItem Content="10 secondes" />
+                                            <ComboBoxItem Content="15 secondes" />
+                                            <ComboBoxItem Content="30 secondes" />
+                                            <ComboBoxItem Content="60 secondes" />
+                                        </ComboBox>
+                                        <TextBlock Text="{loc:Loc Notifications_Opacity}"
+                                                   Style="{StaticResource Ds.Text.Label}"
+                                                   Margin="0,8,0,6" />
+                                        <ComboBox x:Name="NotificationsOpacityCombo"
+                                                  Style="{StaticResource Ds.Input.Combo}"
+                                                  Margin="0,0,0,4"
+                                                  SelectionChanged="NotificationsOpacityCombo_SelectionChanged">
+                                            <ComboBoxItem Content="70 %" />
+                                            <ComboBoxItem Content="85 %" />
+                                            <ComboBoxItem Content="100 %" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Apparition -->
+                            <Border Style="{StaticResource Ds.Card}"
+                                    Margin="0,0,0,0"
+                                    Padding="12"
+                                    BorderThickness="0"
+                                    BorderBrush="Transparent"
+                                    Background="Transparent">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Notifications_Animation}"
+                                               Style="{StaticResource Ds.Text.Label}"
+                                               Margin="0,0,0,8" />
+                                    <ComboBox x:Name="NotificationsAnimationCombo"
+                                              Style="{StaticResource Ds.Input.Combo}"
+                                              Margin="0,0,0,4"
+                                              SelectionChanged="NotificationsAnimationCombo_SelectionChanged">
+                                        <ComboBoxItem Content="{loc:Loc Notifications_AnimSlide}" />
+                                        <ComboBoxItem Content="{loc:Loc Notifications_AnimFade}" />
+                                        <ComboBoxItem Content="{loc:Loc Notifications_AnimNone}" />
+                                    </ComboBox>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

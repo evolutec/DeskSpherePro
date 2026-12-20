@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -27,7 +28,8 @@ public partial class DesktopSettingsPanel : UserControl
     {
         Wallpaper,
         Icons,
-        Taskbar
+        Taskbar,
+        Notifications
     }
 
     public event EventHandler? CloseRequested;
@@ -45,6 +47,10 @@ public partial class DesktopSettingsPanel : UserControl
     private bool _isLoading;
     private bool _initializing;
 
+    // ==================== Notifications ====================
+    private NotificationSettings _notificationSettings = null!;
+    private Action<NotificationSettings>? _onNotificationSettingsChanged;
+
     public DesktopSettingsPanel()
     {
         InitializeComponent();
@@ -58,7 +64,9 @@ public partial class DesktopSettingsPanel : UserControl
                           DesktopFolderService folders,
                           Func<string, ImageSource?> iconExtractor,
                           TaskbarSettings taskbarSettings,
-                          Action<TaskbarSettings> onSettingsChanged)
+                          Action<TaskbarSettings> onSettingsChanged,
+                          NotificationSettings? notificationSettings = null,
+                          Action<NotificationSettings>? onNotificationSettingsChanged = null)
     {
         _mainWindow = mainWindow;
         _store = store;
@@ -68,6 +76,8 @@ public partial class DesktopSettingsPanel : UserControl
         _iconExtractor = iconExtractor;
         _taskbarSettings = taskbarSettings;
         _onSettingsChanged = onSettingsChanged;
+        _notificationSettings = notificationSettings ?? NotificationSettings.Default();
+        _onNotificationSettingsChanged = onNotificationSettingsChanged;
 
         SetView(_currentView);
     }
@@ -80,12 +90,14 @@ public partial class DesktopSettingsPanel : UserControl
         WallpaperView.Visibility = mode == ViewMode.Wallpaper ? Visibility.Visible : Visibility.Collapsed;
         IconsView.Visibility = mode == ViewMode.Icons ? Visibility.Visible : Visibility.Collapsed;
         TaskbarView.Visibility = mode == ViewMode.Taskbar ? Visibility.Visible : Visibility.Collapsed;
+        NotificationsView.Visibility = mode == ViewMode.Notifications ? Visibility.Visible : Visibility.Collapsed;
 
         PanelTitle.Text = mode switch
         {
             ViewMode.Wallpaper => Loc.Get("Wallpaper_AvailableHeading"),
             ViewMode.Icons => Loc.Get("Tab_Icons"),
             ViewMode.Taskbar => Loc.Get("Taskbar_SettingsIntro"),
+            ViewMode.Notifications => Loc.Get("Notifications_Heading"),
             _ => Loc.Get("Wallpaper_AvailableHeading")
         };
         PanelSubtitle.Text = mode switch
@@ -93,6 +105,7 @@ public partial class DesktopSettingsPanel : UserControl
             ViewMode.Wallpaper => Loc.Get("Wallpaper_CatalogHint"),
             ViewMode.Icons => Loc.Get("Icons_Intro"),
             ViewMode.Taskbar => Loc.Get("Taskbar_SettingsIntro"),
+            ViewMode.Notifications => Loc.Get("Notifications_Intro"),
             _ => ""
         };
 
@@ -106,6 +119,9 @@ public partial class DesktopSettingsPanel : UserControl
                 break;
             case ViewMode.Taskbar:
                 InitTaskbarUI();
+                break;
+            case ViewMode.Notifications:
+                InitNotificationsUI();
                 break;
         }
     }
@@ -192,7 +208,7 @@ public partial class DesktopSettingsPanel : UserControl
     private void ApplyWallpaperPath(string path)
     {
         _profile.WallpaperPath = path;
-        _mainWindow.SaveProfile(_profile);
+        // Sauvegarde différée : effectuée à la fermeture du panneau (SaveAllSettings).
         _mainWindow.RefreshDesktopPreview();
     }
 
@@ -295,6 +311,7 @@ public partial class DesktopSettingsPanel : UserControl
                 if (path is null) continue;
                 var vm = new IconCatalogViewModel(item, visible,
                     path is null ? null : _iconExtractor(path), path is not null);
+                vm.PropertyChanged += IconVm_PropertyChanged;
                 _iconVMs.Add(vm);
             }
 
@@ -353,6 +370,7 @@ public partial class DesktopSettingsPanel : UserControl
                 if (path is null) continue;
                 var vm = new IconCatalogViewModel(item, visible,
                     path is null ? null : _iconExtractor(path), path is not null);
+                vm.PropertyChanged += IconVm_PropertyChanged;
                 _iconVMs.Add(vm);
             }
 
@@ -361,7 +379,7 @@ public partial class DesktopSettingsPanel : UserControl
                 ? Loc.Get("Icons_CatalogEmpty")
                 : Loc.Format("Icons_KnownForFormat", _iconVMs.Count, _profile.Name);
 
-            SaveIconVisibility();
+            // Sauvegarde différée : effectuée à la fermeture du panneau (SaveAllSettings).
         }
         catch (Exception ex)
         {
@@ -397,6 +415,135 @@ public partial class DesktopSettingsPanel : UserControl
             .ToList();
 
         _store.SaveVisibleIconLayout(_profile.Id, toSave);
+    }
+
+    private void IconVm_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_initializing) return;
+        if (e.PropertyName == nameof(IconCatalogViewModel.Visible))
+            _mainWindow.RefreshDesktopPreview();
+    }
+
+    // ==================== Notifications ====================
+
+    private void InitNotificationsUI()
+    {
+        _initializing = true;
+        try
+        {
+            NotificationsEnabledCheck.IsChecked = _notificationSettings.Enabled;
+            NotificationsSoundCheck.IsChecked = _notificationSettings.Sound;
+            NotificationsBannersCheck.IsChecked = _notificationSettings.Banners;
+
+            NotificationsPositionCombo.SelectedIndex = (int)_notificationSettings.Position;
+            NotificationsMaxCountCombo.SelectedIndex = _notificationSettings.MaxSimultaneous switch
+            {
+                3 => 0, 5 => 1, 10 => 2, _ => 3
+            };
+            NotificationsDurationCombo.SelectedIndex = _notificationSettings.DurationSeconds switch
+            {
+                5 => 0, 10 => 1, 15 => 2, 30 => 3, _ => 4
+            };
+            NotificationsOpacityCombo.SelectedIndex = _notificationSettings.OpacityPercent switch
+            {
+                70 => 0, 85 => 1, _ => 2
+            };
+            NotificationsAnimationCombo.SelectedIndex = (int)_notificationSettings.Animation;
+        }
+        finally
+        {
+            _initializing = false;
+        }
+    }
+
+    private void NotificationsEnabledCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        _notificationSettings.Enabled = NotificationsEnabledCheck.IsChecked == true;
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    private void NotificationsSoundCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        _notificationSettings.Sound = NotificationsSoundCheck.IsChecked == true;
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    private void NotificationsBannersCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        _notificationSettings.Banners = NotificationsBannersCheck.IsChecked == true;
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    private void NotificationsPositionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsPositionCombo.SelectedItem is not ComboBoxItem) return;
+        _notificationSettings.Position = (NotificationPosition)NotificationsPositionCombo.SelectedIndex;
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    private void NotificationsMaxCountCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsMaxCountCombo.SelectedItem is not ComboBoxItem) return;
+        _notificationSettings.MaxSimultaneous = NotificationsMaxCountCombo.SelectedIndex switch
+        {
+            0 => 3, 1 => 5, 2 => 10, _ => 20
+        };
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    private void NotificationsDurationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsDurationCombo.SelectedItem is not ComboBoxItem) return;
+        _notificationSettings.DurationSeconds = NotificationsDurationCombo.SelectedIndex switch
+        {
+            0 => 5, 1 => 10, 2 => 15, 3 => 30, _ => 60
+        };
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    private void NotificationsOpacityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsOpacityCombo.SelectedItem is not ComboBoxItem) return;
+        _notificationSettings.OpacityPercent = NotificationsOpacityCombo.SelectedIndex switch
+        {
+            0 => 70, 1 => 85, _ => 100
+        };
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    private void NotificationsAnimationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsAnimationCombo.SelectedItem is not ComboBoxItem) return;
+        _notificationSettings.Animation = (NotificationAnimation)NotificationsAnimationCombo.SelectedIndex;
+        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
+        _mainWindow.RefreshDesktopPreview();
+    }
+
+    /// <summary>Sauvegarde persistante de toutes les modifications effectuées dans le panneau.
+    /// Appelée à la fermeture du panneau (MainWindow.CloseDesktopSettingsPanel).</summary>
+    public void SaveAllSettings()
+    {
+        // Fond d'écran : sauvegarde le profil (inclut WallpaperPath).
+        _mainWindow.SaveProfile(_profile);
+
+        // Icônes : sauvegarde la visibilité et les positions.
+        SaveIconVisibility();
+
+        // Barre des tâches : persistance JSON.
+        TaskbarSettingsStore.Save(_taskbarSettings);
+
+        // Notifications : persistance JSON.
+        NotificationSettingsStore.Save(_notificationSettings);
     }
 
     // ==================== Barre des tâches ====================

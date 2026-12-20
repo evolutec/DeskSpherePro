@@ -23,6 +23,7 @@ public partial class DesktopPreviewControl : UserControl
     public event EventHandler? WallpaperClicked;
     public event EventHandler? IconsClicked;
     public event EventHandler? TaskbarClicked;
+    public event EventHandler? NotificationsClicked;
 
     /// <summary>L'utilisateur a déplacé une icône de bureau dans l'apercu (DIP 96).</summary>
     public event Action<PreviewIconEntry, double, double>? DesktopIconMoved;
@@ -1306,6 +1307,12 @@ public partial class DesktopPreviewControl : UserControl
     {
         e.Handled = true;
         TaskbarClicked?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void NotificationsHost_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        NotificationsClicked?.Invoke(this, EventArgs.Empty);
     }
 }
 

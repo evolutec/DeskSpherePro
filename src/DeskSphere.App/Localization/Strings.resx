@@ -308,4 +308,23 @@
   <data name="Taskbar_CloseWindow" xml:space="preserve"><value>Close window</value></data>
   <data name="Panel_DesktopSettings" xml:space="preserve"><value>Desktop Settings</value></data>
   <data name="DesktopSettings_Intro" xml:space="preserve"><value>Edit the wallpaper, desktop icons or taskbar for the selected profile. Changes apply instantly to the preview.</value></data>
+  <data name="Notifications_Heading" xml:space="preserve"><value>Notifications</value></data>
+  <data name="Notifications_Intro" xml:space="preserve"><value>Configure notification banners for the selected profile.</value></data>
+  <data name="Notifications_Tooltip" xml:space="preserve"><value>Customize notifications (right-click)</value></data>
+  <data name="Notifications_General" xml:space="preserve"><value>General</value></data>
+  <data name="Notifications_Enable" xml:space="preserve"><value>Enable notifications</value></data>
+  <data name="Notifications_Sound" xml:space="preserve"><value>Play notification sound</value></data>
+  <data name="Notifications_Banners" xml:space="preserve"><value>Show banners</value></data>
+  <data name="Notifications_Position" xml:space="preserve"><value>Position</value></data>
+  <data name="Notifications_PosBottomRight" xml:space="preserve"><value>Bottom right</value></data>
+  <data name="Notifications_PosBottomLeft" xml:space="preserve"><value>Bottom left</value></data>
+  <data name="Notifications_PosTopRight" xml:space="preserve"><value>Top right</value></data>
+  <data name="Notifications_PosTopLeft" xml:space="preserve"><value>Top left</value></data>
+  <data name="Notifications_MaxCount" xml:space="preserve"><value>Max simultaneous</value></data>
+  <data name="Notifications_Duration" xml:space="preserve"><value>Duration</value></data>
+  <data name="Notifications_Opacity" xml:space="preserve"><value>Opacity</value></data>
+  <data name="Notifications_Animation" xml:space="preserve"><value>Appearance animation</value></data>
+  <data name="Notifications_AnimSlide" xml:space="preserve"><value>Slide in</value></data>
+  <data name="Notifications_AnimFade" xml:space="preserve"><value>Fade in</value></data>
+  <data name="Notifications_AnimNone" xml:space="preserve"><value>None</value></data>
 </root>

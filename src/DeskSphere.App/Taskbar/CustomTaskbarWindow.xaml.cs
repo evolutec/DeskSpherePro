@@ -1579,8 +1579,26 @@ public partial class CustomTaskbarWindow : Window
 
         string? targetFile = System.IO.Path.GetFileName(normalizedTarget);
         string? windowFile = System.IO.Path.GetFileName(normalizedWindow);
-        return !string.IsNullOrWhiteSpace(targetFile) &&
-               string.Equals(targetFile, windowFile, StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(targetFile) &&
+            string.Equals(targetFile, windowFile, StringComparison.OrdinalIgnoreCase)) return true;
+
+        // Troisième niveau : nom de fichier + dossier parent. Utile quand
+        // l'exécutable lancé depuis l'éditeur (ex. VS Code depuis VS Code) a
+        // un MainModule.FileName légèrement différent (shim, portable,
+        // version Insiders, casse, séparateurs) mais reste dans le même dossier.
+        string? targetDir = System.IO.Path.GetDirectoryName(normalizedTarget);
+        string? windowDir = System.IO.Path.GetDirectoryName(normalizedWindow);
+        if (!string.IsNullOrWhiteSpace(targetFile) &&
+            !string.IsNullOrWhiteSpace(windowFile) &&
+            !string.IsNullOrWhiteSpace(targetDir) &&
+            !string.IsNullOrWhiteSpace(windowDir) &&
+            string.Equals(targetFile, windowFile, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(System.IO.Path.GetFileName(targetDir), System.IO.Path.GetFileName(windowDir), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Cible effective d'un épinglage (résout les .lnk, sans cache de session).</summary>
