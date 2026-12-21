@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using DeskSphere.Core;
 
 namespace DeskSphere.App;
 
@@ -58,6 +59,26 @@ public partial class StatePanel : UserControl
     private void ClearLogsButton_Click(object sender, RoutedEventArgs e)
     {
         ClearLogsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void CopyLogsButton_Click(object sender, RoutedEventArgs e)
+    {
+        string logs = FileLog.ReadToday();
+        if (string.IsNullOrEmpty(logs))
+        {
+            CopyLogsButton.Content = "Aucun log à copier";
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(logs);
+            CopyLogsButton.Content = "Logs copiés";
+        }
+        catch (Exception ex)
+        {
+            CopyLogsButton.Content = $"Copie échouée : {ex.Message}";
+        }
     }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)

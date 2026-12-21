@@ -126,6 +126,39 @@ public partial class DesktopSettingsPanel : UserControl
         }
     }
 
+    /// <summary>
+    /// Fais suivre au panneau les réglages réellement appliqués (changement de
+    /// profil ou de bureau virtuel pendant l'ouverture). Si l'objet diffère de
+    /// celui affiché, le panneau est reconfiguré ; sinon seule la position est
+    /// rafraîchie (évite de reconstruire la liste des épinglages à chaque
+    /// modification faite dans le panneau lui-même).
+    /// </summary>
+    public void SyncTaskbarSettings(TaskbarSettings settings)
+    {
+        if (settings is null) return;
+
+        if (!ReferenceEquals(_taskbarSettings, settings))
+        {
+            _taskbarSettings = settings;
+            InitTaskbarUI();
+            return;
+        }
+
+        _initializing = true;
+        try
+        {
+            if (TaskbarPositionCombo.SelectedIndex != (int)settings.Position)
+            {
+                TaskbarPositionCombo.SelectedIndex = (int)settings.Position;
+                FileLog.Write("taskbar", $"Sync panneau: position combo -> {settings.Position}");
+            }
+        }
+        finally
+        {
+            _initializing = false;
+        }
+    }
+
     // ==================== Fond d'écran ====================
 
     private void RefreshWallpaperCatalog()
@@ -420,8 +453,17 @@ public partial class DesktopSettingsPanel : UserControl
     private void IconVm_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_initializing) return;
-        if (e.PropertyName == nameof(IconCatalogViewModel.Visible))
+        if (e.PropertyName == nameof(IconCatalogViewModel.Visible) && sender is IconCatalogViewModel vm)
+        {
+            // Persister immédiatement la visibilité de cette icône (sans toucher aux positions).
+            _store.SetIconVisibility(_profile.Id, vm.ItemKey, vm.Visible);
+
+            // Mettre à jour le bureau virtuel réel en direct (si c'est le profil actif).
+            _mainWindow.SetIconVisibilityLive(vm.ItemKey, vm.Visible);
+
+            // Rafraîchir l'aperçu en direct.
             _mainWindow.RefreshDesktopPreview();
+        }
     }
 
     // ==================== Notifications ====================
@@ -536,8 +578,8 @@ public partial class DesktopSettingsPanel : UserControl
         // Fond d'écran : sauvegarde le profil (inclut WallpaperPath).
         _mainWindow.SaveProfile(_profile);
 
-        // Icônes : sauvegarde la visibilité et les positions.
-        SaveIconVisibility();
+        // Icônes : la visibilité est persistée immédiatement à chaque toggle
+        // (IconVm_PropertyChanged). Rien à faire ici à la fermeture.
 
         // Barre des tâches : persistance JSON.
         TaskbarSettingsStore.Save(_taskbarSettings);
@@ -550,6 +592,7 @@ public partial class DesktopSettingsPanel : UserControl
 
     private void InitTaskbarUI()
     {
+        FileLog.Write("taskbar", $"Panel taskbar init pos={_taskbarSettings.Position} showAll={_taskbarSettings.ShowOnAllMonitors} thickness={_taskbarSettings.ThicknessDip}");
         _initializing = true;
         try
         {
@@ -560,8 +603,6 @@ public partial class DesktopSettingsPanel : UserControl
             TaskbarOpacityCombo.SelectedIndex = NearestOpacityIndex(_taskbarSettings.OpacityPercent);
             TaskbarAlignmentCombo.SelectedIndex = (int)_taskbarSettings.Alignment;
             TaskbarThicknessCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.ThicknessDip);
-            if (TaskbarHeightCombo is not null)
-                TaskbarHeightCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.HeightDip);
             TaskbarShowOnAllMonitorsCheck.IsChecked = _taskbarSettings.ShowOnAllMonitors;
             TaskbarShowWindowsButtonCheck.IsChecked = _taskbarSettings.ShowWindowsButton;
             TaskbarShowTaskViewCheck.IsChecked = _taskbarSettings.ShowTaskViewButton;
@@ -722,8 +763,18 @@ public partial class DesktopSettingsPanel : UserControl
 
     private void TaskbarPositionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_initializing || TaskbarPositionCombo.SelectedItem is not ComboBoxItem) return;
+        if (_initializing)
+        {
+            FileLog.Write("taskbar", $"Position combo ignoré pendant l'initialisation (index={TaskbarPositionCombo.SelectedIndex})");
+            return;
+        }
+        if (TaskbarPositionCombo.SelectedItem is not ComboBoxItem)
+        {
+            FileLog.Write("taskbar", $"Position combo sans item sélectionné (index={TaskbarPositionCombo.SelectedIndex})");
+            return;
+        }
         _taskbarSettings.Position = (TaskbarPosition)TaskbarPositionCombo.SelectedIndex;
+        FileLog.Write("taskbar", $"Position sélectionnée={_taskbarSettings.Position} (index={TaskbarPositionCombo.SelectedIndex}) -> application");
         _onSettingsChanged?.Invoke(_taskbarSettings);
     }
 
@@ -742,18 +793,6 @@ public partial class DesktopSettingsPanel : UserControl
                           System.Globalization.CultureInfo.InvariantCulture, out var val))
         {
             _taskbarSettings.ThicknessDip = val;
-            _onSettingsChanged?.Invoke(_taskbarSettings);
-        }
-    }
-
-    private void TaskbarHeightCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializing || TaskbarHeightCombo.SelectedItem is not ComboBoxItem item) return;
-        if (item.Content is string content &&
-            double.TryParse(content, System.Globalization.NumberStyles.Any,
-                          System.Globalization.CultureInfo.InvariantCulture, out var val))
-        {
-            _taskbarSettings.HeightDip = val;
             _onSettingsChanged?.Invoke(_taskbarSettings);
         }
     }

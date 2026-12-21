@@ -389,7 +389,7 @@ public partial class CustomTaskbarWindow : Window
             $"@{foreground.ToInt64()}" +
             $"|mainVisible={mainWindowVisible}" +
             $"|{string.Join(",", _settings.IconOrder ?? new List<string>())}" +
-            $"|{_settings.ShowWindowsButton}/{_settings.ShowStartButton}/{_settings.ShowTaskViewButton}" +
+            $"|{_settings.ShowWindowsButton}/{_settings.ShowTaskViewButton}" +
             $"|{_settings.Alignment}/{_settings.Shape}/{_iconSize:0.#}/{_settings.EffectiveHeightDip:0.#}/{Width:0}/{Height:0}" +
             $"|{string.Join(",", (_settings.IconPlacements ?? new List<IconPlacement>()).Select(p => $"{p.Token}@{p.X:0.#},{p.Y:0.#}"))}";
         if (!force && signature == _windowsSignature) return;
@@ -1839,66 +1839,6 @@ public partial class CustomTaskbarWindow : Window
             }
         }
         return logo;
-    }
-
-    private Button MakeStartButton()
-    {
-        var button = new Button
-        {
-            Width = _iconSize,
-            Height = _iconSize,
-            Margin = new Thickness(2),
-            Background = TransparentBrush,
-            BorderThickness = new Thickness(0),
-            Focusable = false,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            ToolTip = Loc.Get("Taskbar_StartTooltip"),
-        };
-        try
-        {
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.UriSource = new Uri("pack://application:,,,/Resources/icon.png");
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.EndInit();
-            image.Freeze();
-            double startDip = Math.Max(16, _iconSize * 0.64);
-            button.Content = new Image { Source = image, Width = startDip, Height = startDip, Stretch = Stretch.Uniform };
-        }
-        catch { /* visuel de repli : bouton vide (l'hôte affiche quand même la barre) */ }
-
-        // Menu contextuel au clic droit : ouvrir / réduire / fermer la fenêtre principale
-        var ctxMenu = new ContextMenu();
-        var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
-        openItem.Click += (_, _) =>
-        {
-            if (ConsumeIconClickSuppression()) return;
-            StartRequested?.Invoke();
-        };
-        ctxMenu.Items.Add(openItem);
-        var minimizeItem = new MenuItem { Header = Loc.Get("Taskbar_MinimizeWindow") };
-        minimizeItem.Click += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(this).EnsureHandle();
-            RunningWindowTracker.Minimize(hwnd);
-        };
-        ctxMenu.Items.Add(minimizeItem);
-        var closeItem = new MenuItem { Header = Loc.Get("Taskbar_CloseWindow") };
-        closeItem.Click += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(this).EnsureHandle();
-            RunningWindowTracker.CloseWindow(hwnd);
-        };
-        ctxMenu.Items.Add(closeItem);
-        button.ContextMenu = ctxMenu;
-
-        button.Click += (_, _) =>
-        {
-            if (ConsumeIconClickSuppression()) return;
-            StartRequested?.Invoke();
-        };
-        return button;
     }
 
     /// <summary>Icône Affichage des tâches (deux fenêtres chevauchantes) identique à la barre custom.</summary>

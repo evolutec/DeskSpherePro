@@ -75,7 +75,7 @@
                             <!-- Card : bouton ajouter -->
                             <Border Style="{StaticResource Ds.Card}"
                                     Margin="0,0,0,12"
-                                    Padding="16"
+                                    Padding="0"
                                     BorderThickness="0">
                                 <StackPanel>
                                     <Button x:Name="AddWallpaperButton"
@@ -349,24 +349,6 @@
                                             <ComboBoxItem Content="88 DIP" />
                                             <ComboBoxItem Content="104 DIP" />
                                         </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_Height}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarHeightCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,4"
-                                                  SelectionChanged="TaskbarHeightCombo_SelectionChanged">
-                                            <ComboBoxItem Content="36 DIP" />
-                                            <ComboBoxItem Content="44 DIP" />
-                                            <ComboBoxItem Content="56 DIP" />
-                                            <ComboBoxItem Content="72 DIP" />
-                                            <ComboBoxItem Content="88 DIP" />
-                                            <ComboBoxItem Content="104 DIP" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_HeightNote}"
-                                                   TextWrapping="Wrap"
-                                                   Margin="0,0,0,8"
-                                                   Foreground="{DynamicResource DsMuted}"
-                                                   FontSize="10.5" />
                                         <TextBlock Text="{loc:Loc Taskbar_Length}"
                                                    Style="{StaticResource Ds.Text.Label}" />
                                         <ComboBox x:Name="TaskbarLengthCombo"

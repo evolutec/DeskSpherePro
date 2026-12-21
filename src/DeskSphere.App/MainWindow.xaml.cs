@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -63,6 +64,8 @@ public partial class MainWindow : Window
     };
     private readonly SwitchOrchestrator _orchestrator;
     private readonly TrayAgent _tray;
+    private readonly GestionnaireCollisionIcônesBarre _gestionnaireCollision;
+    private readonly ServiceVisibilitéIcônesEnDirect _serviceVisibilité;
     private AddToProfilePipeServer? _addToProfileServer;
     private readonly DispatcherTimer _vdSyncTimer;
     private readonly DispatcherTimer _layoutCaptureTimer;
@@ -215,6 +218,8 @@ public partial class MainWindow : Window
         RunningWindowTracker.OwnWindowRestored += EnsureWindowRestored;
         _orchestrator = new SwitchOrchestrator(_store, _virtualDesktops, _runner, appHandle);
         _runner.Orchestrator = _orchestrator;
+        _gestionnaireCollision = new GestionnaireCollisionIcônesBarre();
+        _serviceVisibilité = new ServiceVisibilitéIcônesEnDirect(_store, _orchestrator);
 
         _tray = new TrayAgent(
             profiles: () => _store.ListProfiles(),
@@ -254,6 +259,12 @@ public partial class MainWindow : Window
             RunningWindowTracker.ActivateOrMinimize(hwnd);
         }, () => Dispatcher.BeginInvoke(new Action(PersistActiveTaskbarSettings)), _virtualDesktops);
         _taskbarHost.Apply(_activeTaskbarSettings);
+
+        // Décaler les icônes qui seraient dans la zone réservée de la taskbar au démarrage.
+        var startupProfileId = ActiveProfileId();
+        if (startupProfileId is not null)
+            AppliquerRésolutionCollision(startupProfileId);
+
         Closed += (_, _) => _taskbarHost.Dispose();
 
         // Synchro bidirectionnelle type WorkTop : si l'utilisateur change de bureau
@@ -496,6 +507,8 @@ public partial class MainWindow : Window
         _taskbarSettings = string.Equals(_selected.Slug, _activeTaskbarSlug, StringComparison.Ordinal)
             ? _activeTaskbarSettings
             : LoadTaskbarSettingsForProfile(_selected.Slug);
+        if (_isDesktopSettingsOpen)
+            DesktopSettingsOverlay.SyncTaskbarSettings(_taskbarSettings);
         RefreshDesktopPreview();
     }
 
@@ -1280,28 +1293,6 @@ public partial class MainWindow : Window
     /// CHANGEMENT de bureau (sauf force explicite : bouton/raccourci « resynchroniser »).
     /// Retourne true si un switch a été appliqué.
     /// </summary>
-    /// <summary>Bouton « Appliquer » sous l'aperçu : applique le profil sélectionné
-    /// (wallpaper + icônes + taskbar) et persiste les réglages de taskbar.</summary>
-    private void ApplyPreviewSettings_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected is not { } profile) return;
-
-        if (!_orchestrator.SwitchTo(profile, captureLayout: false))
-        {
-            SetStatus("Échec de l'application du profil");
-            FileLog.Write("taskbar", $"ApplyPreviewSettings échec : {profile.Name}");
-            return;
-        }
-
-        SyncTaskbarProfile(profile.Slug);
-        PersistActiveTaskbarSettings();
-        SelectProfileBySlug(profile.Slug);
-        RefreshDesktopPreview();
-
-        SetStatus(Loc.Format("Status_ProfileSyncedFormat", profile.Name, "manuel"));
-        FileLog.Write("taskbar", $"Réglages appliqués et sauvegardés : {profile.Name}");
-    }
-
     private bool CheckVirtualDesktopSync(bool force)
     {
         try
@@ -1438,7 +1429,7 @@ public partial class MainWindow : Window
     {
         var result = new List<PreviewIconEntry>();
         var profile = _selected;
-        if (profile is null || live.Count == 0) return result;
+        if (profile is null) return result;
 
         // L'aperçu représente l'écran principal : les icônes des autres
         // moniteurs n'ont pas de place dans ce canevas.
@@ -1446,23 +1437,71 @@ public partial class MainWindow : Window
         if (primaryDevice is null) return result;
         string primaryMonitorId = IconLayoutCoordinates.MonitorPrefix + primaryDevice;
 
-        foreach (var item in live)
+        // Zones réservées par les taskbars custom sur chaque moniteur (pixels physiques).
+        var reservedByMonitor = _taskbarHost.GetAllReservedRects();
+
+        // Source de vérité : positions SQLite du profil (déjà corrigées par
+        // AssurerPositionIcône et AppliquerRésolutionCollision). On ne fait pas
+        // confiance à SnapshotAuto() (live) pour les nouvelles icônes, car Explorer
+        // peut les placer à (0,0) ou en collision avant que MoveIconLive ne les déplace.
+        var layoutSqlite = _store.LoadIconLayout(profile.Id);
+
+        var itemsPourAperçu = new List<IconLayoutItem>();
+        var nomsSqlite = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in layoutSqlite)
         {
             if (!string.Equals(item.MonitorId, primaryMonitorId, StringComparison.OrdinalIgnoreCase))
                 continue;
-
             var catalog = FindCatalogItem(item.ItemName);
             if (catalog is not null && !IsIconVisible(catalog, profile.Id))
                 continue;
+            itemsPourAperçu.Add(item);
+            nomsSqlite.Add(item.ItemName);
+        }
 
+        // Compléter avec SnapshotAuto() pour les icônes visibles qui n'ont pas encore
+        // de position dans SQLite (cas rare, juste après activation).
+        foreach (var item in live)
+        {
+            if (nomsSqlite.Contains(item.ItemName)) continue;
+            if (!string.Equals(item.MonitorId, primaryMonitorId, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var catalog = FindCatalogItem(item.ItemName);
+            if (catalog is not null && !IsIconVisible(catalog, profile.Id))
+                continue;
+            itemsPourAperçu.Add(item);
+        }
+
+        if (itemsPourAperçu.Count == 0) return result;
+
+        // Anti-collision : icône ↔ taskbar (priorité à la barre) et icône ↔ icône.
+        // Délègue le calcul pure logique à GestionnaireCollisionIcônesBarre.
+        var espacement = _taskbarSettings?.IconSpacingDip ?? 8.0;
+        var déplacements = _gestionnaireCollision.CalculerDéplacements(itemsPourAperçu, reservedByMonitor, espacement);
+
+        // Appliquer les déplacements calculés aux positions.
+        foreach (var (nomIcône, nouvelleX, nouvelleY) in déplacements)
+        {
+            var item = itemsPourAperçu.FirstOrDefault(i => string.Equals(i.ItemName, nomIcône, StringComparison.OrdinalIgnoreCase));
+            if (item is not null)
+            {
+                int index = itemsPourAperçu.IndexOf(item);
+                itemsPourAperçu[index] = item with { PosX = nouvelleX, PosY = nouvelleY };
+            }
+        }
+
+        foreach (var item in itemsPourAperçu)
+        {
             // Positions en pixels physiques au DPI de l'écran -> DIP de l'aperçu (96).
             double scale = 96.0 / Math.Max(1, item.Dpi);
             double x = item.PosX * scale;
             double y = item.PosY * scale;
 
-            ImageSource? icon = catalog is null ? null : ExtractCatalogIcon(catalog, profile.Slug);
+            ImageSource? icon = FindCatalogItem(item.ItemName) is { } catalog
+                ? ExtractCatalogIcon(catalog, profile.Slug)
+                : null;
 
-            // L'ordre du snapshot = ordre réel des icônes sur le bureau.
             result.Add(new PreviewIconEntry(item.ItemName, icon, x, y, ExactPosition: true, SourceName: item.ItemName));
         }
         return result;
@@ -1471,10 +1510,18 @@ public partial class MainWindow : Window
     private List<PreviewIconEntry> BuildSavedPreviewIcons(string profileId)
     {
         var result = new List<PreviewIconEntry>();
+
+        // Zones réservées par les taskbars custom sur chaque moniteur (pixels physiques).
+        var reservedByMonitor = _taskbarHost.GetAllReservedRects();
+
+        // Source de vérité : positions SQLite du profil (déjà corrigées par
+        // AssurerPositionIcône et AppliquerRésolutionCollision).
+        var layoutSqlite = _store.LoadIconLayout(profileId);
+
+        var itemsPourAperçu = new List<IconLayoutItem>();
         var represented = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // On conserve l'ordre du layout enregistré (et non l'ordre du catalogue).
-        foreach (var item in _store.LoadVisibleIconLayout(profileId))
+        foreach (var item in layoutSqlite)
         {
             if (string.IsNullOrWhiteSpace(item.ItemName)) continue;
 
@@ -1485,32 +1532,181 @@ public partial class MainWindow : Window
                 represented.Add(catalog.ItemKey);
             }
 
-            bool hasPos = item.PosX > 1 && item.PosY > 1;
+            itemsPourAperçu.Add(item);
+        }
+
+        // Icônes visibles absentes du layout enregistré : on les ajoute en flux,
+        // avec une position libre trouvée par le gestionnaire de collision
+        // (hors taskbar et hors collision avec les autres icônes).
+        int tailleCellule = 48 + (int)Math.Max(0.0, _taskbarSettings?.IconSpacingDip ?? 8.0);
+        int fluxX = 100;
+        int fluxY = 100;
+        foreach (var item in _store.ListCatalogItems())
+        {
+            if (!IsIconVisible(item, profileId)) continue;
+            if (represented.Contains(item.ItemKey)) continue;
+
+            var positionLibre = _gestionnaireCollision.TrouverPositionLibre(
+                fluxX, fluxY, tailleCellule, itemsPourAperçu, reservedByMonitor);
+
+            itemsPourAperçu.Add(new IconLayoutItem(
+                item.ItemKey, "monitor:primary", 96, positionLibre.X, positionLibre.Y));
+            represented.Add(item.ItemKey);
+
+            fluxX = positionLibre.X + 80;
+            fluxY = positionLibre.Y;
+            if (fluxX > 1200) { fluxX = 100; fluxY += 80; }
+        }
+
+        if (itemsPourAperçu.Count == 0) return result;
+
+        // Anti-collision : icône ↔ taskbar (priorité à la barre) et icône ↔ icône.
+        var espacement = _taskbarSettings?.IconSpacingDip ?? 8.0;
+        var déplacements = _gestionnaireCollision.CalculerDéplacements(itemsPourAperçu, reservedByMonitor, espacement);
+
+        foreach (var (nomIcône, nouvelleX, nouvelleY) in déplacements)
+        {
+            var item = itemsPourAperçu.FirstOrDefault(i => string.Equals(i.ItemName, nomIcône, StringComparison.OrdinalIgnoreCase));
+            if (item is not null)
+            {
+                int index = itemsPourAperçu.IndexOf(item);
+                itemsPourAperçu[index] = item with { PosX = nouvelleX, PosY = nouvelleY };
+            }
+        }
+
+        foreach (var item in itemsPourAperçu)
+        {
+            double scale = 96.0 / Math.Max(1, item.Dpi);
+            double x = item.PosX * scale;
+            double y = item.PosY * scale;
+
+            var catalog = FindCatalogItem(item.ItemName);
             string name = catalog is not null
                 ? Path.GetFileNameWithoutExtension(catalog.FileName)
                 : item.ItemName;
             ImageSource? icon = catalog is null ? null : ExtractCatalogIcon(catalog, _selected?.Slug ?? "");
 
-            result.Add(new PreviewIconEntry(
-                name,
-                icon,
-                hasPos ? item.PosX : null,
-                hasPos ? item.PosY : null));
-        }
-
-        // Icônes visibles absentes du layout enregistré : on les ajoute en flux,
-        // pour que l'aperçu ne soit jamais plus court que le catalogue visible.
-        foreach (var item in _store.ListCatalogItems())
-        {
-            if (!IsIconVisible(item, profileId)) continue;
-            if (represented.Contains(item.ItemKey)) continue;
-            result.Add(new PreviewIconEntry(
-                Path.GetFileNameWithoutExtension(item.FileName),
-                ExtractCatalogIcon(item, _selected?.Slug ?? ""),
-                null, null));
+            result.Add(new PreviewIconEntry(name, icon, x, y));
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Résout les collisions entre les icônes du bureau et la barre des tâches pour le profil donné.
+    /// Déplace les icônes qui se trouveraient sous la barre, avec priorité absolue à la barre.
+    /// Délègue le calcul pure logique à <see cref="GestionnaireCollisionIcônesBarre"/>.
+    /// </summary>
+    internal void AppliquerRésolutionCollision(string? profileId)
+    {
+        if (profileId is null) return;
+        var layout = _store.LoadIconLayout(profileId);
+        var zonesRéservées = _taskbarHost.GetAllReservedRects();
+        var espacement = _taskbarSettings?.IconSpacingDip ?? 8.0;
+        var déplacements = _gestionnaireCollision.CalculerDéplacements(layout, zonesRéservées, espacement);
+        if (déplacements.Count == 0) return;
+
+        bool changed = false;
+        foreach (var (nomIcône, nouvelleX, nouvelleY) in déplacements)
+        {
+            var item = layout.FirstOrDefault(i => string.Equals(i.ItemName, nomIcône, StringComparison.OrdinalIgnoreCase));
+            if (item is null) continue;
+            double dipScale = 96.0 / Math.Max(1, item.Dpi);
+            _store.SaveIconLayoutItem(profileId, new IconLayoutItem(item.ItemName, item.MonitorId, item.Dpi, nouvelleX, nouvelleY));
+
+            // Déplacer avec retry : une icône nouvellement visible n'est pas toujours
+            // encore dans SysListView32 d'Explorer au premier appel.
+            bool moved = DeplacerIconeAvecRetry(item.ItemName, nouvelleX * dipScale, nouvelleY * dipScale);
+            FileLog.Write("taskbar", $"Icône '{item.ItemName}' déplacée ({item.PosX},{item.PosY}) → ({nouvelleX},{nouvelleY}) pour taskbar : {(moved ? "OK" : "échec MoveIconLive")}");
+            changed = true;
+        }
+
+        if (changed)
+        {
+            FileLog.Write("taskbar", $"Icônes décalées pour la taskbar (profil {profileId})");
+            Dispatcher.BeginInvoke(new Action(RefreshDesktopPreview), DispatcherPriority.Background);
+        }
+    }
+
+    /// <summary>
+    /// Déplace une icône sur le bureau virtuel avec retry. Si l'icône n'est pas
+    /// encore apparue dans l'aperçu d'Explorer (SysListView32) au premier appel,
+    /// on retente après un délai croissant (jusqu'à 3 tentatives).
+    /// </summary>
+    private bool DeplacerIconeAvecRetry(string itemName, double x, double y)
+    {
+        const int maxTentatives = 3;
+        const int délaiInitialMs = 300;
+
+        for (int tentative = 1; tentative <= maxTentatives; tentative++)
+        {
+            bool moved = _icons.MoveIconLive(itemName, x, y);
+            if (moved) return true;
+
+            if (tentative < maxTentatives)
+            {
+                System.Threading.Thread.Sleep(délaiInitialMs * tentative);
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Bascule la visibilité d'une icône en direct sur le bureau virtuel réel.
+    /// Seule le profil actif est affecté (les profils inactifs sont ignorés).</summary>
+    public void SetIconVisibilityLive(string itemKey, bool visible)
+    {
+        string? idActif = _serviceVisibilité.BasculerVisibilitéIcône(itemKey, visible);
+        if (idActif is null) return;
+
+        if (visible)
+        {
+            // Une icône rendue visible peut ne pas avoir de position enregistrée
+            // dans le layout (nouvelle icône, ou icône ressortie du stash).
+            // Lui attribuer une position par défaut avant l'anti-collision,
+            // sinon elle apparaît à (0,0) — sous la taskbar ou sur une autre icône.
+            AssurerPositionIcône(idActif, itemKey);
+
+            // Anti-collision : icône ↔ taskbar (priorité à la barre) et icône ↔ icône.
+            AppliquerRésolutionCollision(idActif);
+        }
+
+        // Rafraîchir l'aperçu en direct.
+        RefreshDesktopPreview();
+    }
+
+    /// <summary>
+    /// S'assure qu'une icône possède une position dans le layout du profil.
+    /// Si aucune position n'est enregistrée, lui en attribue une par défaut
+    /// garantie hors de la zone réservée de la taskbar et hors collision
+    /// avec les autres icônes.
+    /// </summary>
+    private void AssurerPositionIcône(string profileId, string itemKey)
+    {
+        var layout = _store.LoadIconLayout(profileId);
+        bool déjàPositionné = layout.Any(i => string.Equals(i.ItemName, itemKey, StringComparison.OrdinalIgnoreCase));
+        if (déjàPositionné) return;
+
+        var zonesRéservées = _taskbarHost.GetAllReservedRects();
+        var espacement = _taskbarSettings?.IconSpacingDip ?? 8.0;
+        int tailleCellule = 48 + (int)Math.Max(0.0, espacement);
+
+        // Position de départ : après la dernière icône placée, ou (100,100) par défaut.
+        int baseX = 100;
+        int baseY = 100;
+        var dernières = layout.OrderByDescending(i => i.PosY).ThenByDescending(i => i.PosX).Take(5).ToList();
+        if (dernières.Count > 0)
+        {
+            baseX = Math.Max(baseX, dernières.Max(i => i.PosX) + 80);
+            baseY = Math.Max(baseY, dernières.Max(i => i.PosY) + 80);
+        }
+
+        // Chercher une cellule libre en spirale, hors zone réservée de la taskbar et hors
+        // collision avec toutes les autres icônes déjà placées. Garantit que l'icône
+        // activée ne se retrouve ni sous la barre, ni sur une autre icône.
+        var positionLibre = _gestionnaireCollision.TrouverPositionLibre(baseX, baseY, tailleCellule, layout, zonesRéservées);
+
+        _store.SaveIconLayoutItem(profileId, new IconLayoutItem(itemKey, "monitor:primary", 96, positionLibre.X, positionLibre.Y));
+        FileLog.Write("icons", $"Position par défaut attribuée à '{itemKey}' : ({positionLibre.X},{positionLibre.Y})");
     }
 
     internal void RefreshDesktopPreview()
@@ -1631,14 +1827,34 @@ public partial class MainWindow : Window
             _taskbarSettings,
             settings =>
             {
+                var oldPosition = _taskbarSettings.Position;
                 _taskbarSettings = settings;
-                RefreshDesktopPreview();
+                _taskbarHost.Apply(settings);
+                // Le panneau doit afficher la position réellement appliquée
+                // (il peut avoir été reconfiguré avec un objet différent).
+                DesktopSettingsOverlay.SyncTaskbarSettings(settings);
+
+                // Rafraîchir l'aperçu de façon différée sur le thread UI : la sélection
+                // qui a déclenché cet événement est encore en cours de traitement. Appeler
+                // RefreshDesktopPreview() de manière synchrone relancerait ActiveProfileId()
+                // → GetMeta() (lecture SQLite) en plein milieu de l'événement UI, ce qui
+                // lève une NullReferenceException fatale sur la connexion déjà sollicitée.
+                Dispatcher.BeginInvoke(new Action(() => RefreshDesktopPreview()), DispatcherPriority.Background);
+
+                // Si la position de la taskbar a changé (ex. Bas → Gauche), décaler
+                // les icônes du bureau qui se trouveraient dans la nouvelle zone réservée.
+                if (oldPosition != settings.Position)
+                {
+                    string? offsetProfileId = ActiveProfileId() ?? _selected?.Id;
+                    if (offsetProfileId is not null)
+                        AppliquerRésolutionCollision(offsetProfileId);
+                }
             },
             _notificationSettings,
             settings =>
             {
                 _notificationSettings = settings;
-                RefreshDesktopPreview();
+                Dispatcher.BeginInvoke(new Action(() => RefreshDesktopPreview()), DispatcherPriority.Background);
             });
 
         DesktopSettingsOverlay.SetView(mode);
@@ -1836,6 +2052,20 @@ public partial class MainWindow : Window
         _activeTaskbarSettings = LoadTaskbarSettingsForProfile(slug);
         _activeTaskbarLoaded = true;
         _taskbarHost.Apply(_activeTaskbarSettings);
+
+        // Décaler les icônes qui seraient dans la zone réservée de la nouvelle position de taskbar.
+        var syncProfile = _store.GetProfile(slug ?? string.Empty);
+        if (syncProfile is not null)
+            AppliquerRésolutionCollision(syncProfile.Id);
+
+        // Le panneau, s'il est ouvert sur le profil actif, doit suivre le
+        // changement de profil (sinon son sélecteur resterait sur l'ancienne
+        // position/taille).
+        if (_isDesktopSettingsOpen &&
+            string.Equals(_selected?.Slug, _activeTaskbarSlug, StringComparison.Ordinal))
+        {
+            DesktopSettingsOverlay.SyncTaskbarSettings(_activeTaskbarSettings);
+        }
         
         // If we're editing the active profile, update the local settings object
         if (string.Equals(_taskbarProfileSlug, _activeTaskbarSlug, StringComparison.Ordinal))
@@ -1855,6 +2085,11 @@ public partial class MainWindow : Window
         {
             _activeTaskbarSettings = _taskbarSettings;
             _taskbarHost.Apply(_taskbarSettings);
+
+            // Décaler les icônes qui seraient dans la zone réservée de la taskbar.
+            var persistProfileId = ActiveProfileId() ?? _store.GetProfile(_activeTaskbarSlug ?? string.Empty)?.Id;
+            if (persistProfileId is not null)
+                AppliquerRésolutionCollision(persistProfileId);
         }
         RefreshDesktopPreview();
     }
@@ -2003,6 +2238,18 @@ public partial class MainWindow : Window
                 // si nécessaire) + restauration des positions, comme un toggle de l'onglet Icônes.
                 _orchestrator.SetActiveIconVisibility(target, result.ItemKey, true);
             }
+
+            // S'assurer que l'icône ajoutée a une position dans le layout avant l'anti-collision,
+            // sinon elle apparaît à (0,0) — sous la taskbar ou sur une autre icône.
+            if (ActiveProfileId() == target.Id)
+                AssurerPositionIcône(target.Id, result.ItemKey);
+
+            // Anti-collision : icône ↔ taskbar (priorité à la barre) et icône ↔ icône.
+            if (ActiveProfileId() == target.Id)
+                AppliquerRésolutionCollision(target.Id);
+
+            // Rafraîchir l'aperçu en direct après ajout d'icône.
+            Dispatcher.BeginInvoke(new Action(RefreshDesktopPreview), DispatcherPriority.Background);
 
             _store.Audit("icons.addToProfile", JsonSerializer.Serialize(new
             {

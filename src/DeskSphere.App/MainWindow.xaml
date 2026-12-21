@@ -128,13 +128,6 @@
                                        FontSize="18"
                                        VerticalAlignment="Center" />
                             </DockPanel>
-                            <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False" HorizontalAlignment="Stretch">
-                                <Button Content="Appliquer"
-                                        Style="{StaticResource Ds.Button.Primary}"
-                                        HorizontalAlignment="Center"
-                                        MinWidth="130"
-                                        Click="ApplyPreviewSettings_Click" />
-                            </DockPanel>
                             <local:DesktopPreviewControl x:Name="DesktopPreview" VerticalAlignment="Stretch" />
                         </DockPanel>
                     </Border>

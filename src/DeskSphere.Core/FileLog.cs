@@ -68,6 +68,28 @@ public static class FileLog
         }
     }
 
+    /// <summary>Lit l'intégralité du journal du jour, dans l'ordre chronologique.</summary>
+    public static string ReadToday()
+    {
+        try
+        {
+            var file = Path.Combine(DeskPaths.LogsDir, $"desksphere-{DateTime.Now:yyyyMMdd}.log");
+            if (!File.Exists(file))
+                return string.Empty;
+
+            lock (Gate)
+            {
+                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs);
+                return sr.ReadToEnd();
+            }
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
     /// <summary>
     /// Vide le fichier journal du jour.
     /// </summary>

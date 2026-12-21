@@ -98,8 +98,6 @@ public sealed class TaskbarSettings
     public TaskbarAlignment Alignment { get; set; } = TaskbarAlignment.Left;
     /// <summary>Bouton Windows (menu Démarrer natif) visible dans la barre (désactivable).</summary>
     public bool ShowWindowsButton { get; set; } = true;
-    /// <summary>Bouton DeskSphere visible dans la barre (phase 4, désactivable).</summary>
-    public bool ShowStartButton { get; set; } = true;
     /// <summary>Ordre persistant des icônes de la barre (glisser-déposer) : jetons « sys:windows », « sys:desksphere », « sys:taskview », « pin:&lt;chemin normalisé&gt; », « run:&lt;exe&gt;|&lt;titre&gt; ». Vide = ordre par défaut.</summary>
     public List<string> IconOrder { get; set; } = new();
     /// <summary>Positions libres des icônes (alignement Custom uniquement) : décalages DIP par jeton. Vide = flux classique.</summary>

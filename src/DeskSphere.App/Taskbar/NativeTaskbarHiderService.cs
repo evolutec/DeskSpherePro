@@ -47,6 +47,13 @@ public sealed class NativeTaskbarHiderService : IDisposable
     private const int SwHide = 0;
     private const int SwShow = 5;
 
+    /// <summary>
+    /// Bord de l'AppBar custom (ABE_*) : détermine où pousser la barre native
+    /// hors écran lors du masquage. Mis à jour par l'hôte à chaque changement
+    /// de position de la barre custom (Bottom/Top/Left/Right).
+    /// </summary>
+    private uint _customTaskbarEdge = AbeBottom;
+
     private sealed class TrayState
     {
         public required IntPtr Handle { get; init; }
@@ -62,17 +69,23 @@ public sealed class NativeTaskbarHiderService : IDisposable
     private readonly Dictionary<IntPtr, TrayState> _trays = new();
     private NativeTaskbarVisibility _mode = NativeTaskbarVisibility.Visible;
     private readonly List<PixelRect> _targetMonitors = new();
+
+    private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
     private bool _active;
     private bool _disposed;
     private string? _lastDiag;
     /// <summary>Délai avant le premier masquage : laisse la capture async des icônes tray se terminer sur la source encore visible.</summary>
     private DateTime _hideReadyAtUtc = DateTime.MinValue;
+    private IntPtr _showHook = IntPtr.Zero;
+    private readonly WinEventDelegate _winEventProc;
 
     /// <summary>Notifie l'hôte après un changement d'enregistrement AppBar natif (masquage/restauration).</summary>
     public event Action? AppBarStateChanged;
 
     public NativeTaskbarHiderService()
     {
+        _winEventProc = WinEventCallback;
         _timer.Tick += (_, _) => Evaluate();
     }
 
@@ -100,12 +113,58 @@ public sealed class NativeTaskbarHiderService : IDisposable
         if (!active || mode == NativeTaskbarVisibility.Visible)
         {
             _timer.Stop();
+            RemoveShowHook();
             RestoreAll();
             return;
         }
 
+        EnsureShowHook();
         if (!_timer.IsEnabled) _timer.Start();
         Evaluate();
+    }
+
+    private void EnsureShowHook()
+    {
+        if (_showHook != IntPtr.Zero || _disposed) return;
+        try
+        {
+            _showHook = SetWinEventHook(EventObjectShow, EventObjectShow, IntPtr.Zero, _winEventProc, 0, 0,
+                WinEventOutOfContext | WinEventSkipOwnProcess);
+            if (_showHook == IntPtr.Zero)
+                FileLog.Write("taskbar", "Hook WinEvent EVENT_OBJECT_SHOW ECHOUÉ");
+            else
+                FileLog.Write("taskbar", "Hook WinEvent EVENT_OBJECT_SHOW installé");
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Hook WinEvent installé en échec : {ex.Message}");
+        }
+    }
+
+    private void RemoveShowHook()
+    {
+        if (_showHook == IntPtr.Zero) return;
+        UnhookWinEvent(_showHook);
+        _showHook = IntPtr.Zero;
+    }
+
+    /// <summary>Callback WinEvent : quand Explorer réaffiche une fenêtre masquée, re-cacher immédiatement.</summary>
+    private void WinEventCallback(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    {
+        try
+        {
+            if (hwnd == IntPtr.Zero || idObject != 0) return;
+            if (_disposed || !_active || _mode == NativeTaskbarVisibility.Visible) return;
+            foreach (var state in _trays.Values)
+            {
+                if (state.Handle == hwnd && state.Hidden)
+                {
+                    ShowWindow(hwnd, SwHide);
+                    break;
+                }
+            }
+        }
+        catch { /* ne jamais lever depuis un callback système */ }
     }
 
     private void Evaluate()
@@ -150,13 +209,11 @@ public sealed class NativeTaskbarHiderService : IDisposable
 
             if (shouldHide)
             {
-                // Réapplication idempotente : si Explorer a réaffiché la barre
-                // entre-temps (auto-hide natif qui la fait glisser à l'écran),
-                // la re-masquer au prochain sondage au lieu de croire
-                // state.Hidden. Le critère est géométrique (rect hors écran) :
-                // DwmSetWindowAttribute(DWMWA_CLOAKED) sur Shell_TrayWnd cross-
-                // process retourne E_INVALIDARG — le cloak ne tient pas.
-                if (!state.Hidden || !IsMostlyOffMonitor(QueryRect(state.Handle), state.Monitor))
+                // Ne relancer Hide que si la barre n'est pas encore marquée masquée
+                // OUI si la fenêtre est de nouveau visible (Explorer l'a réaffichée).
+                // Une fenêtre déjà invisible (SW_HIDE) n'a rien à faire, même si sa
+                // rect est revenue sur écran (Explorer réapplique sa position AppBar).
+                if (!state.Hidden || IsWindowVisible(state.Handle))
                 {
                     Hide(state);
                     WriteRestoreScript();
@@ -175,6 +232,39 @@ public sealed class NativeTaskbarHiderService : IDisposable
             if (!IsWindow(handle)) stale.Add(handle);
         }
         foreach (var handle in stale) _trays.Remove(handle);
+    }
+
+    /// <summary>Force une évaluation immédiate (appelé par l'hôte après Apply).</summary>
+    public void ForceEvaluate()
+    {
+        if (_disposed) return;
+        Evaluate();
+    }
+
+    /// <summary>
+    /// Réinitialise l'état de capture d'une barre native sur un moniteur donné
+    /// (position de bord d'origine, HasOriginal). À appeler quand le bord de
+    /// l'AppBar custom change : la prochaine évaluation recapturera la position
+    /// d'origine sur le nouveau bord.
+    /// </summary>
+    public void ResetTrayStatesOnMonitor(PixelRect monitor)
+    {
+        if (_disposed) return;
+        foreach (var state in new List<TrayState>(_trays.Values))
+        {
+            if (state.Monitor == monitor)
+            {
+                state.HasOriginal = false;
+                state.Hidden = false;
+            }
+        }
+    }
+
+    /// <summary>Définit le bord de l'AppBar custom (pour déplacer les barres natives hors écran du bon côté).</summary>
+    public void SetCustomTaskbarEdge(uint edge)
+    {
+        if (edge > AbeBottom) edge = AbeBottom;
+        _customTaskbarEdge = edge;
     }
 
     private void LogDiag(string diag)
@@ -230,12 +320,18 @@ public sealed class NativeTaskbarHiderService : IDisposable
                 FileLog.Write("taskbar", $"Barre native {(removed != 0 ? "retirée (ABM_REMOVE)" : "ABM_REMOVE ignoré")} pour {hwnd}");
             }
 
-            // 2) Hors écran, du côté de son bord d'origine. (Pas de cloak DWM :
-            // DWMWA_CLOAKED cross-process sur Shell_TrayWnd => E_INVALIDARG.)
+            // 2) Hors écran, du côté du bord de l'AppBar custom.
+            // Si _customTaskbarEdge a été défini (par l'hôte quand la position
+            // de la barre change), on pousse la fenêtre native hors écran par ce côté.
+            // Sinon on utilise la valeur capture d'origine (state.OriginalEdge).
+            uint edge = _customTaskbarEdge != AbeBottom || state.OriginalEdge == AbeBottom
+                ? _customTaskbarEdge
+                : state.OriginalEdge;
+
             var monitor = state.Monitor;
             var rect = state.OriginalRect;
             int newLeft = rect.Left, newTop = rect.Top;
-            switch (state.OriginalEdge)
+            switch (edge)
             {
                 case AbeTop: newTop = monitor.Top - rect.Height - 8; break;
                 case AbeLeft: newLeft = monitor.Left - rect.Width - 8; break;
@@ -253,8 +349,10 @@ public sealed class NativeTaskbarHiderService : IDisposable
 
             state.Hidden = true;
             AppBarStateChanged?.Invoke();
+            // Determine display edge: use computed edge if _customTaskbarEdge was set, else OriginalEdge
+            uint displayEdge = _customTaskbarEdge != AbeBottom ? edge : state.OriginalEdge;
             if (logIt)
-                FileLog.Write("taskbar", $"Barre native masquée (moniteur {monitor.Left},{monitor.Top} {monitor.Width}x{monitor.Height}, bord {state.OriginalEdge})");
+                FileLog.Write("taskbar", $"Barre native masquée (moniteur {monitor.Left},{monitor.Top} {monitor.Width}x{monitor.Height}, bord {displayEdge})");
         }
         catch (Exception ex)
         {
@@ -586,6 +684,17 @@ Write-Host "Barre des taches native restauree."
     private const uint MonitorDefaultToNearest = 2;
 
     private delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+
+    /// <summary>WinEvent declarations for EVENT_OBJECT_SHOW hook.</summary>
+    private const uint EventObjectShow = 0x8002;
+    private const uint WinEventOutOfContext = 0x0000;
+    private const uint WinEventSkipOwnProcess = 0x0002;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumProc callback, IntPtr lParam);

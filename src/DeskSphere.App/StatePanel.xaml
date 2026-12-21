@@ -133,6 +133,13 @@
 
                     <DockPanel Grid.Row="0" Margin="0,0,0,12">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="CopyLogsButton"
+                                    Content="Copier tous les logs"
+                                    Style="{StaticResource Ds.Button.Secondary}"
+                                    Padding="12,6"
+                                    FontSize="12.5"
+                                    Margin="0,0,8,0"
+                                    Click="CopyLogsButton_Click" />
                             <Button Content="Actualiser"
                                     Style="{StaticResource Ds.Button.Secondary}"
                                     Padding="12,6"

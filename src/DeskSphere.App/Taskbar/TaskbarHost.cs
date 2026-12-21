@@ -45,6 +45,7 @@ public sealed class TaskbarHost : IDisposable
         public bool IsPrimary { get; set; }
         public double Scale { get; set; } = 1.0;
         public TaskbarPosition Position { get; set; } = TaskbarPosition.Bottom;
+        public TaskbarPosition LastPosition { get; set; } = TaskbarPosition.Bottom;
         public PixelRect ShownRectPx { get; set; }
         public PixelRect HiddenRectPx { get; set; }
         public bool TargetShown { get; set; } = true;
@@ -122,6 +123,35 @@ public sealed class TaskbarHost : IDisposable
 
     public CustomTaskbarWindow? PrimaryWindow => _entries.FirstOrDefault(e => e.IsPrimary)?.Window;
 
+    /// <summary>Retourne le rectangle réservé par la barre custom sur le moniteur donné, ou null si aucune barre n'y est active.</summary>
+    public PixelRect? GetTaskbarReservedRect(PixelRect monitor)
+    {
+        var entry = _entries.FirstOrDefault(e => e.Monitor == monitor && e.TargetShown && e.Window.IsVisible);
+        return entry?.ShownRectPx;
+    }
+
+    /// <summary>Retourne tous les rectangles réservés par les barres custom actives, avec leur moniteur.</summary>
+    public IReadOnlyList<(PixelRect Monitor, PixelRect Reserved)> GetAllReservedRects()
+    {
+        return _entries
+            .Where(e => e.TargetShown && e.Window.IsVisible)
+            .Select(e => (e.Monitor, e.ShownRectPx))
+            .ToList();
+    }
+
+    /// <summary>Retourne le rectangle du moniteur principal, ou null si aucune entrée n'est configurée.</summary>
+    public PixelRect? GetPrimaryMonitorRect()
+    {
+        var primary = _entries.FirstOrDefault(e => e.IsPrimary);
+        return primary?.Monitor;
+    }
+
+    private static string DescribeEntry(BarEntry e)
+    {
+        var hwnd = new WindowInteropHelper(e.Window).Handle;
+        return $"moniteur=({e.Monitor.Left},{e.Monitor.Top},{e.Monitor.Right},{e.Monitor.Bottom}) pos={e.Position} last={e.LastPosition} shown={(e.TargetShown ? "oui" : "non")} reg={(e.AppBarRegistered ? "oui" : "non")} hwnd={(hwnd == IntPtr.Zero ? "0" : "ok")}";
+    }
+
     public void Apply(TaskbarSettings settings)
     {
         if (_disposed) return;
@@ -149,14 +179,24 @@ public sealed class TaskbarHost : IDisposable
             _autoHide = settings.AutoHide;
             _nativeHideMode = settings.NativeTaskbar != NativeTaskbarVisibility.Visible;
 
+            FileLog.Write("taskbar", $"Apply pos={settings.Position} showAll={settings.ShowOnAllMonitors} desired={desired.Count} entries={_entries.Count} :: " + string.Join(" | ", _entries.Select(DescribeEntry)));
+
+            var entriesToRefit = new List<BarEntry>();
+
             foreach (var desc in desired)
             {
-                var entry = _entries.FirstOrDefault(e => e.Monitor == desc.Rect);
-                if (entry is null)
-                {
-                    entry = new BarEntry { Window = CreateWindow() };
-                    _entries.Add(entry);
-                }
+                var existing = _entries.FirstOrDefault(e => e.Monitor == desc.Rect);
+                bool isNewEntry = existing is null;
+                var entry = existing ?? new BarEntry { Window = CreateWindow() };
+                if (isNewEntry) _entries.Add(entry);
+
+                // Ancienne géométrie : si la barre a changé de bord/taille/longueur
+                // (ou est passée de masquée à visible), il faut repousser les
+                // fenêtres (normales incluses) hors de la nouvelle bande
+                // réservée — voir RefitRestoredWindowsToBar / RefitMaximizedWindowsToBar.
+                PixelRect oldShownRect = existing?.ShownRectPx ?? default;
+                TaskbarPosition oldPosition = existing?.Position ?? settings.Position;
+                bool oldTargetShown = existing?.TargetShown ?? false;
 
                 entry.Monitor = desc.Rect;
                 entry.IsPrimary = desc.IsPrimary;
@@ -176,6 +216,7 @@ public sealed class TaskbarHost : IDisposable
                     entry.Fraction = 1.0;
                 }
 
+                var preSw = System.Diagnostics.Stopwatch.StartNew();
                 entry.Window.SetMonitorContext(desc.Rect, desc.Scale, desc.IsPrimary);
                 entry.Window.SetAppearance(settings);
                 PlaceWindow(entry);
@@ -187,19 +228,83 @@ public sealed class TaskbarHost : IDisposable
                 // donc un rebuild après mise en place/layout, avec la taille
                 // réelle du canvas.
                 entry.Window.UpdateLayout();
-                entry.Window.RefreshRunningWindowsForce();
-                PlaceWindow(entry);
                 // Réappliquer le placement après création du HWND (première Show) :
                 // un Top/Left posé avant est appliqué avec un décalage.
                 PlaceWindow(entry);
+                FileLog.Write("taskbar", $"Pre-update moniteur=({desc.Rect.Left},{desc.Rect.Top}) pos={entry.Position} en {preSw.ElapsedMilliseconds} ms");
                 // Réservation zone de travail par moniteur (après Show : handle requis).
-                UpdateAppBar(entry, refitMaximized: true);
-                entry.Window.RefreshTrayIcons();
-                entry.Window.RefreshRunningWindowsForce();
+                if (!UpdateAppBar(entry, refitMaximized: true))
+                {
+                    FileLog.Write("taskbar", $"Retry AppBar après échec pour {DescribeEntry(entry)}");
+                    try { if (!entry.Window.IsVisible) entry.Window.Show(); } catch { /* ignore */ }
+                    UpdateAppBar(entry, refitMaximized: true);
+                }
+                FileLog.Write("taskbar", $"Barre appliquée : {DescribeEntry(entry)}");
+                // Fenêtres normales : AppBar ne déplace pas toujours les fenêtres
+                // restaurées (surtout sur les écrans secondaires) quand le bord
+                // ou l'épaisseur change. On les repousse hors de la nouvelle
+                // bande réservée si elles la chevauchent (déplacement minimal).
+                // Le refit est différé : tous les moniteurs doivent avoir leur
+                // AppBar ré-enregistrée avant de déplacer des fenêtres, sinon
+                // l'écran secondaire peut attendre plusieurs secondes.
+                if (entry.TargetShown && !isNewEntry &&
+                    (!oldTargetShown || oldPosition != entry.Position || oldShownRect != entry.ShownRectPx))
+                {
+                    entriesToRefit.Add(entry);
+                }
             }
 
-            // Barre native Windows 11 : masquage éventuel sur les moniteurs porteurs.
-            _nativeHider.Apply(settings.NativeTaskbar, desired.Select(m => m.Rect).ToList(), active: true);
+            foreach (var entry in entriesToRefit)
+            {
+                RefitMaximizedWindowsToBar(entry);
+                RefitRestoredWindowsToBar(entry);
+            }
+
+            // Rafraîchissements d'icônes après toutes les réservations AppBar :
+            // ils peuvent être lents (énumération des fenêtres) et ne doivent
+            // pas retarder l'application du bord sur les autres moniteurs.
+            foreach (var entry in _entries.ToList())
+            {
+                var refreshSw = System.Diagnostics.Stopwatch.StartNew();
+                entry.Window.RefreshTrayIcons();
+                entry.Window.RefreshRunningWindowsForce();
+                FileLog.Write("taskbar", $"Refresh icônes moniteur=({entry.Monitor.Left},{entry.Monitor.Top}) en {refreshSw.ElapsedMilliseconds} ms");
+            }
+
+            // Filet de sécurité : toute entrée restée sur un autre bord (ou non
+            // enregistrée) est réessayée, pour qu'un changement de position ne
+            // puisse pas être appliqué à un moniteur seulement.
+            foreach (var entry in _entries.ToList())
+            {
+                if (entry.Position == settings.Position &&
+                    entry.LastPosition == entry.Position &&
+                    entry.AppBarRegistered) continue;
+                FileLog.Write("taskbar", $"Resync entrée non conforme : {DescribeEntry(entry)} (demandé {settings.Position})");
+                if (!UpdateAppBar(entry, refitMaximized: true))
+                {
+                    try { if (!entry.Window.IsVisible) entry.Window.Show(); } catch { /* ignore */ }
+                    if (!UpdateAppBar(entry, refitMaximized: true))
+                    {
+                        FileLog.Write("taskbar", $"Resync impossible pour {DescribeEntry(entry)}");
+                        continue;
+                    }
+                }
+                // La resync peut aussi servir à un moniteur dont l'AppBar a
+                // été réenregistrée : les fenêtres restaurées doivent être
+                // repoussées hors de la nouvelle bande.
+                RefitRestoredWindowsToBar(entry);
+            }
+            FileLog.Write("taskbar", $"Apply terminé pos={settings.Position} :: " + string.Join(" | ", _entries.Select(DescribeEntry)));
+
+            // Barre native Windows 11 : masquage éventuel sur tous les moniteurs
+            // (pas seulement ceux portant une barre custom), afin que l'option
+            // "cacher barre système" s'applique aussi aux écrans secondaires.
+            var hideMonitors = settings.NativeTaskbar != NativeTaskbarVisibility.Visible
+                ? monitors.Select(m => m.Rect).ToList()
+                : desired.Select(m => m.Rect).ToList();
+            FileLog.Write("taskbar", $"NativeHider targets: mode={settings.NativeTaskbar} count={hideMonitors.Count} rects={string.Join(";", hideMonitors.Select(m => $"({m.Left},{m.Top},{m.Right},{m.Bottom})"))}");
+            _nativeHider.Apply(settings.NativeTaskbar, hideMonitors, active: true);
+            _nativeHider.ForceEvaluate();
 
             // Garantie active : aucune fenêtre maximisée (y compris sur écran secondaire)
             // ne doit empiéter sur la zone réservée à la barre custom.
@@ -405,39 +510,71 @@ public sealed class TaskbarHost : IDisposable
 
     // ----- Réservation zone de travail AppBar (par moniteur) -----
 
-    private void UpdateAppBar(BarEntry entry, bool refitMaximized = false)
+    private bool UpdateAppBar(BarEntry entry, bool refitMaximized = false)
     {
         try
         {
             IntPtr hwnd = new WindowInteropHelper(entry.Window).Handle;
-            if (hwnd == IntPtr.Zero) return;
+            if (hwnd == IntPtr.Zero)
+            {
+                FileLog.Write("taskbar", $"UpdateAppBar ignoré : handle nul pour {DescribeEntry(entry)}");
+                return false;
+            }
 
             var desired = entry.TargetShown ? entry.ShownRectPx : entry.HiddenRectPx;
             uint edge = ToAppBarEdge(entry.Position);
             bool newlyRegistered = false;
+
+            // Met à jour le bord de l'AppBar custom que le hider utilisera
+            // pour déplacer les barres natives hors écran.
+            _nativeHider.SetCustomTaskbarEdge(edge);
 
             if (!entry.AppBarRegistered)
             {
                 newlyRegistered = true;
                 var register = MakeAppBarData(hwnd, edge, desired);
                 uint registered = SHAppBarMessage(AbmNew, ref register);
+                if (registered == 0)
+                {
+                    entry.AppBarRegistered = false;
+                    FileLog.Write("taskbar", $"AbmNew a échoué ({registered}) pour {DescribeEntry(entry)}");
+                    return false;
+                }
                 entry.AppBarRegistered = true;
                 FileLog.Write("taskbar", $"AppBar enregistrée moniteur=({entry.Monitor.Left},{entry.Monitor.Top},{entry.Monitor.Right},{entry.Monitor.Bottom}) bord={entry.Position} rect=({desired.Left},{desired.Top},{desired.Right},{desired.Bottom}) résultat={registered}");
+            }
+            else if (entry.Position != entry.LastPosition)
+            {
+                // La position de la barre a changé (ex. Bas → Haut) : l'ancienne
+                // réservation AppBar reste sur l'ancien bord. Il faut la retirer
+                // et la ré-enregistrer sur le nouveau bord pour que la zone de
+                // travail suive la barre sur ce moniteur.
+                var removeData = MakeAppBarData(hwnd, ToAppBarEdge(entry.LastPosition), entry.ShownRectPx);
+                SHAppBarMessage(AbmRemove, ref removeData);
+                FileLog.Write("taskbar", $"AppBar retirée (changement de bord {entry.LastPosition} → {entry.Position}) moniteur=({entry.Monitor.Left},{entry.Monitor.Top})");
 
-                // QUERYPOS à titre informatif seulement : le système propose
-                // souvent un rect empilé au-dessus des autres appbars (barre
-                // native encore enregistrée) — l'adopter décalait la zone
-                // réservée par rapport à la barre visible. Notre rect ancré
-                // au bord fait foi (le masquage natif retire l'autre appbar).
-                var query = MakeAppBarData(hwnd, edge, entry.Monitor);
-                if (SHAppBarMessage(AbmQueryPos, ref query) != 0)
+                var register = MakeAppBarData(hwnd, edge, desired);
+                uint registered = SHAppBarMessage(AbmNew, ref register);
+                if (registered == 0)
                 {
-                    FileLog.Write("taskbar", $"AppBar QUERYPOS bord={entry.Position} demandée=({desired.Left},{desired.Top},{desired.Right},{desired.Bottom}) proposée=({query.Rc.Left},{query.Rc.Top},{query.Rc.Right},{query.Rc.Bottom})");
+                    // L'ancienne réservation a été retirée : la barre est
+                    // temporairement non enregistrée, le retry la réenregistrera.
+                    entry.AppBarRegistered = false;
+                    FileLog.Write("taskbar", $"AbmNew (ré-enregistrement) a échoué ({registered}) pour {DescribeEntry(entry)}");
+                    return false;
                 }
+                FileLog.Write("taskbar", $"AppBar ré-enregistrée bord={entry.Position} rect=({desired.Left},{desired.Top},{desired.Right},{desired.Bottom}) résultat={registered}");
             }
 
             var setPos = MakeAppBarData(hwnd, edge, desired);
-            SHAppBarMessage(AbmSetPos, ref setPos);
+            var setPosResult = SHAppBarMessage(AbmSetPos, ref setPos);
+            if (setPosResult == 0)
+            {
+                // On ne marque pas l'entrée conforme : le retry/le resync
+                // réessaiera la réservation sur ce moniteur.
+                FileLog.Write("taskbar", $"AbmSetPos a échoué ({setPosResult}) pour {DescribeEntry(entry)}");
+                return false;
+            }
 
             // Z-order : repasser au-dessus de la barre native pendant la
             // transition (elle redevient topmost quand elle glisse en auto-hide).
@@ -468,31 +605,43 @@ public sealed class TaskbarHost : IDisposable
             // Windows ne redimensionne pas les fenêtres déjà maximisées quand
             // la zone de travail change par AppBar : leurs bas resteraient
             // sous la barre. On les réajuste à l'enregistrement / à l'affichage.
-            if (entry.TargetShown && (newlyRegistered || refitMaximized))
-                RefitMaximizedWindows(entry);
+            if (entry.TargetShown && (newlyRegistered || entry.Position != entry.LastPosition))
+                RefitMaximizedWindowsToBar(entry);
+
+            entry.LastPosition = entry.Position;
+            return true;
         }
         catch (Exception ex)
         {
-            FileLog.Write("taskbar", $"Enregistrement AppBar échoué : {ex.Message}");
+            FileLog.Write("taskbar", $"Enregistrement AppBar échoué : {ex.Message} ({DescribeEntry(entry)})");
+            return false;
         }
     }
 
     /// <summary>
-    /// Réajuste les fenêtres maximisées du moniteur à la nouvelle zone de
-    /// travail (restaurer + maximiser : même état final, rect corrigée).
+    /// Repousse les fenêtres normales (non maximisées) du moniteur hors de la
+    /// bande réservée à la barre custom. AppBar ne déplace pas toujours les
+    /// fenêtres restaurées quand le bord change (surtout écrans secondaires) :
+    /// sans ce rafraîchissement, leurs bas resteraient sous la barre. Seules
+    /// les fenêtres chevauchant réellement la zone rognée sont modifiées, et
+    /// le déplacement est minimal (l'ancre opposée est conservée).
     /// </summary>
-    private void RefitMaximizedWindows(BarEntry entry)
+    private void RefitRestoredWindowsToBar(BarEntry entry)
     {
         int refitted = 0;
         try
         {
             IntPtr ownBar = new WindowInteropHelper(entry.Window).Handle;
+            bool horizontal = TaskbarGeometry.IsHorizontal(entry.Position);
+            int thicknessPx = Math.Max(1, horizontal ? entry.ShownRectPx.Height : entry.ShownRectPx.Width);
+            PixelRect workArea = TaskbarGeometry.ShrinkWorkArea(entry.Monitor, entry.Position, thicknessPx);
+
             EnumWindows((hwnd, _) =>
             {
                 try
                 {
                     if (hwnd == ownBar) return true;
-                    if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || !IsZoomed(hwnd)) return true;
+                    if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd)) return true;
                     GetWindowThreadProcessId(hwnd, out uint pid);
                     if (pid == (uint)Environment.ProcessId) return true;
                     IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
@@ -501,8 +650,38 @@ public sealed class TaskbarHost : IDisposable
                     if (!GetMonitorInfo(monitor, ref info)) return true;
                     var rect = new PixelRect(info.Monitor.Left, info.Monitor.Top, info.Monitor.Right, info.Monitor.Bottom);
                     if (rect != entry.Monitor) return true;
-                    ShowWindow(hwnd, SW_RESTORE);
-                    ShowWindow(hwnd, SW_MAXIMIZE);
+
+                    if (!GetWindowRect(hwnd, out Rect wr)) return true;
+
+                    Rect clamped = wr;
+                    switch (entry.Position)
+                    {
+                        case TaskbarPosition.Bottom when wr.Bottom > workArea.Bottom:
+                            if (wr.Bottom - wr.Top <= workArea.Height) clamped.Bottom = workArea.Bottom;
+                            else { clamped.Top = workArea.Top; clamped.Bottom = workArea.Bottom; }
+                            break;
+                        case TaskbarPosition.Top when wr.Top < workArea.Top:
+                            if (wr.Bottom - wr.Top <= workArea.Height) clamped.Top = workArea.Top;
+                            else { clamped.Top = workArea.Top; clamped.Bottom = workArea.Bottom; }
+                            break;
+                        case TaskbarPosition.Left when wr.Left < workArea.Left:
+                            if (wr.Right - wr.Left <= workArea.Width) clamped.Left = workArea.Left;
+                            else { clamped.Left = workArea.Left; clamped.Right = workArea.Right; }
+                            break;
+                        case TaskbarPosition.Right when wr.Right > workArea.Right:
+                            if (wr.Right - wr.Left <= workArea.Width) clamped.Right = workArea.Right;
+                            else { clamped.Left = workArea.Left; clamped.Right = workArea.Right; }
+                            break;
+                        default:
+                            return true;
+                    }
+
+                    if (clamped.Left == wr.Left && clamped.Top == wr.Top &&
+                        clamped.Right == wr.Right && clamped.Bottom == wr.Bottom) return true;
+
+                    SetWindowPos(hwnd, HWND_TOP, clamped.Left, clamped.Top,
+                        clamped.Right - clamped.Left, clamped.Bottom - clamped.Top,
+                        SwpNoActivate | SwpNoZOrder | SwpFrameChanged);
                     refitted++;
                 }
                 catch { /* fenêtre disparue pendant l'énumération */ }
@@ -511,7 +690,7 @@ public sealed class TaskbarHost : IDisposable
         }
         catch { /* réajustement seulement : ne jamais bloquer l'AppBar */ }
         if (refitted > 0)
-            FileLog.Write("taskbar", $"Fenêtres maximisées réajustées à la zone de travail (moniteur {entry.Monitor}) : {refitted}");
+            FileLog.Write("taskbar", $"Fenêtres normales repoussées de la barre custom (moniteur {entry.Monitor}, bord {entry.Position}) : {refitted}");
     }
 
     /// <summary>Vérifie toutes les fenêtres maximisées sur les moniteurs porteurs d'une barre
