@@ -270,6 +270,7 @@
   <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>Grueso</value></data>
   <data name="Taskbar_Length" xml:space="preserve"><value>Longitud de la barra</value></data>
   <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>Botón Windows (Inicio)</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Mostrar en todos los monitores</value></data>
   <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>Menú Inicio</value></data>
   <data name="Taskbar_Volume" xml:space="preserve"><value>Volumen</value></data>
   <data name="Taskbar_Battery" xml:space="preserve"><value>Batería</value></data>
@@ -285,17 +286,15 @@
   <data name="Taskbar_Connected" xml:space="preserve"><value>Conectado</value></data>
   <data name="Taskbar_NotConnected" xml:space="preserve"><value>Sin conexión</value></data>
   <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>No se detectó dispositivo de salida de audio. Haga clic derecho en un icono de la bandeja para el menú nativo.</value></data>
-  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>Windows guarda los iconos de notificación ocultos en su área de desbordamiento. Ábrala (el panel nativo aparece una vez):</value></data>
-  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>Abrir área de iconos ocultos</value></data>
-  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Barra de tareas nativa de Windows 11</value></data>
-  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>Visible (sin cambios)</value></data>
-  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>Siempre oculta</value></data>
-  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>Oculta cuando una ventana está maximizada</value></data>
-  <data name="Taskbar_NativeNote" xml:space="preserve"><value>Oculta: DeskSphere oculta la barra nativa en los monitores con su barra (la suya permanece). Si DeskSphere se cierra inesperadamente, ejecute restore-native-taskbar.ps1 en %LOCALAPPDATA%\DeskSphere\Taskbar para restaurarla.</value></data>
-  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Mostrar en todos los monitores</value></data>
-  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>Botones del sistema</value></data>
-  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>Botón Inicio</value></data>
-  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>Botón Vista de tareas</value></data>
+  <data name="Taskbar_Connected" xml:space="preserve"><value>Conectado</value></data>
+  <data name="Taskbar_ShowDate" xml:space="preserve"><value>Mostrar fecha</value></data>
+  <data name="Taskbar_ShowTime" xml:space="preserve"><value>Mostrar hora</value></data>
+  <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>Panel Configuración rápida</value></data>
+  <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>Círculo único (todos los controles)</value></data>
+  <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>Tarjetas separadas (red, sonido, batería)</value></data>
+  <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>Área iconos ocultos</value></data>
+  <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>Mostrar área iconos ocultos (chevrón)</value></data>
+  <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>Mostrar todos los iconos alineados en área de notificación</value></data>
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>Fase 4: iconos centrados posibles, barra en cada monitor (área de trabajo reservada solo en el monitor principal) y área de notificación clonada de Windows (iconos ocultos, red, volumen, batería...). Pase el cursor unos 0,5 s sobre un botón para previsualizar sus ventanas.</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>Sin ventanas abiertas</value></data>

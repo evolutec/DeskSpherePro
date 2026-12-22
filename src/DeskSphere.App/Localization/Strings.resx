@@ -270,6 +270,15 @@
   <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>Thick</value></data>
   <data name="Taskbar_Length" xml:space="preserve"><value>Bar length</value></data>
   <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>Windows Start button</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Show on all monitors</value></data>
+  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Windows 11 native taskbar</value></data>
+  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>Visible (unchanged)</value></data>
+  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>Always hidden</value></data>
+  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>Hidden when a window is maximized</value></data>
+  <data name="Taskbar_NativeNote" xml:space="preserve"><value>When hidden, DeskSphere hides the native bar on the monitors with its own bar (yours stays). If DeskSphere closes unexpectedly, run restore-native-taskbar.ps1 in %LOCALAPPDATA%\DeskSphere\Taskbar to bring it back.</value></data>
+  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>System buttons</value></data>
+  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>Start button</value></data>
+  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>Task View button</value></data>
   <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>Start menu</value></data>
   <data name="Taskbar_Volume" xml:space="preserve"><value>Volume</value></data>
   <data name="Taskbar_Battery" xml:space="preserve"><value>Battery</value></data>
@@ -283,19 +292,14 @@
   <data name="Taskbar_BatteryFull" xml:space="preserve"><value>Fully charged</value></data>
   <data name="Taskbar_NoBattery" xml:space="preserve"><value>No battery detected.</value></data>
   <data name="Taskbar_Connected" xml:space="preserve"><value>Connected</value></data>
-  <data name="Taskbar_NotConnected" xml:space="preserve"><value>Not connected</value></data>
-  <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>No audio output device detected. Right-click a tray icon to open the native menu.</value></data>
-  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>Windows keeps hidden notification icons in its overflow area. Open it (the native panel appears once):</value></data>
-  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>Open hidden icons area</value></data>
-  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Windows 11 native taskbar</value></data>
-  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>Visible (unchanged)</value></data>
-  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>Always hidden</value></data>
-  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>Hidden when a window is maximized</value></data>
-  <data name="Taskbar_NativeNote" xml:space="preserve"><value>When hidden, DeskSphere hides the native bar on the monitors with its own bar (yours stays). If DeskSphere closes unexpectedly, run restore-native-taskbar.ps1 in %LOCALAPPDATA%\DeskSphere\Taskbar to bring it back.</value></data>
-  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Show on all monitors</value></data>
-  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>System buttons</value></data>
-  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>Start button</value></data>
-  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>Task View button</value></data>
+  <data name="Taskbar_ShowDate" xml:space="preserve"><value>Show date</value></data>
+  <data name="Taskbar_ShowTime" xml:space="preserve"><value>Show time</value></data>
+  <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>Quick Settings panel</value></data>
+  <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>Single circle (all controls)</value></data>
+  <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>Separate cards (network, sound, battery)</value></data>
+  <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>Hidden icons area</value></data>
+  <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>Show hidden icons area (overflow chevron)</value></data>
+  <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>Show all icons aligned in notification area</value></data>
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>Phase 4: icons can be centered, the bar appears on every monitor (work area reserved on the primary monitor only), and the notification area is cloned from Windows (hidden icons, network, volume, battery...). Hover a button about 0.5 s to preview its windows.</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>No open window</value></data>

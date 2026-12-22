@@ -270,6 +270,7 @@
   <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>سميك</value></data>
   <data name="Taskbar_Length" xml:space="preserve"><value>طول الشريط</value></data>
   <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>زر ويندوز (ابدأ)</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>العرض على جميع الشاشات</value></data>
   <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>قائمة ابدأ</value></data>
   <data name="Taskbar_Volume" xml:space="preserve"><value>مستوى الصوت</value></data>
   <data name="Taskbar_Battery" xml:space="preserve"><value>البطارية</value></data>
@@ -285,17 +286,15 @@
   <data name="Taskbar_Connected" xml:space="preserve"><value>متصل</value></data>
   <data name="Taskbar_NotConnected" xml:space="preserve"><value>غير متصل</value></data>
   <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>لم يتم اكتشاف جهاز إخراج صوت. انقر بزر الماوس الأيمن على أيقونة الدرج لفتح القائمة الأصلية.</value></data>
-  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>يحتفظ Windows بأيقونات الإشعارات المخفية في منطقة التجاوز. افتحها (ستظهر اللوحة الأصلية مرة واحدة):</value></data>
-  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>فتح منطقة الأيقونات المخفية</value></data>
-  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>شريط مهام Windows 11 الأصلي</value></data>
-  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>مرئي (دون تغيير)</value></data>
-  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>مخفي دائمًا</value></data>
-  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>مخفي عند تكبير نافذة</value></data>
-  <data name="Taskbar_NativeNote" xml:space="preserve"><value>عند الإخفاء، يخفي DeskSphere الشريط الأصلي على الشاشات التي تحمل شريطه (يبقى شريطك). إذا أُغلق DeskSphere بشكل غير متوقع، شغّل restore-native-taskbar.ps1 في %LOCALAPPDATA%\DeskSphere\Taskbar لاستعادته.</value></data>
-  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>العرض على جميع الشاشات</value></data>
-  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>أزرار النظام</value></data>
-  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>زر ابدأ</value></data>
-  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>زر عرض المهام</value></data>
+  <data name="Taskbar_Connected" xml:space="preserve"><value>متصل</value></data>
+  <data name="Taskbar_ShowDate" xml:space="preserve"><value>عرض التاريخ</value></data>
+  <data name="Taskbar_ShowTime" xml:space="preserve"><value>عرض الوقت</value></data>
+  <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>لوحة الإعدادات السريعة</value></data>
+  <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>دائرة واحدة (جميع عناصر التحكم)</value></data>
+  <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>بطاقات منفصلة (الشبكة والصوت والبطارية)</value></data>
+  <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>منطقة الأيقونات المخفية</value></data>
+  <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>عرض منطقة الأيقونات المخفية (chevron)</value></data>
+  <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>عرض جميع الأيقونات محاذاة في منطقة الإشعارات</value></data>
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>المرحلة 4: يمكن توسيط الأيقونات، والشريط يظهر على كل شاشة (مساحة العمل محفوظة على الشاشة الرئيسية فقط)، ومنطقة الإعلامات مستنسخة من Windows (الأيقونات المخفية والشبكة والصوت والبطارية...). مرّر المؤشر نحو 0.5 ثانية فوق زر لمعاينة نوافذه.</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>لا توجد نوافذ مفتوحة</value></data>

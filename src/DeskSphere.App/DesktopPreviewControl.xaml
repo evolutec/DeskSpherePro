@@ -67,13 +67,7 @@
                             Background="#1AFFFFFF"
                             CornerRadius="8"
                             MouseRightButtonUp="NotificationsHost_MouseRightButtonUp"
-                            ToolTip="{loc:Loc Notifications_Tooltip}">
-                        <TextBlock Text="🔔"
-                                   FontSize="16"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource DsForeground}" />
-                    </Border>
+                            ToolTip="{loc:Loc Notifications_Tooltip}" />
                 </Grid>
 
             </Grid>

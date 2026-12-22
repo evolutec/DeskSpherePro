@@ -670,6 +670,9 @@ public partial class DesktopPreviewControl : UserControl
             PreviewTaskbarBorder.Width = thickness;
             PreviewTaskbarBorder.MinWidth = thickness;
             PreviewTaskbarBorder.MaxWidth = thickness;
+            // Libérer les contraintes hauteur héritées de l'état horizontal précédent
+            PreviewTaskbarBorder.MinHeight = 0;
+            PreviewTaskbarBorder.MaxHeight = double.PositiveInfinity;
             PreviewTaskbarBorder.Height = barLength;
             PreviewTaskbarBorder.HorizontalAlignment = settings.Position == TaskbarPosition.Left
                 ? HorizontalAlignment.Left
@@ -683,6 +686,9 @@ public partial class DesktopPreviewControl : UserControl
             PreviewTaskbarBorder.Height = thickness;
             PreviewTaskbarBorder.MinHeight = thickness;
             PreviewTaskbarBorder.MaxHeight = thickness;
+            // Libérer les contraintes largeur héritées de l'état vertical précédent
+            PreviewTaskbarBorder.MinWidth = 0;
+            PreviewTaskbarBorder.MaxWidth = double.PositiveInfinity;
             PreviewTaskbarBorder.Width = barLength;
             PreviewTaskbarBorder.VerticalAlignment = settings.Position == TaskbarPosition.Top
                 ? VerticalAlignment.Top
@@ -1090,14 +1096,26 @@ public partial class DesktopPreviewControl : UserControl
                 };
             }
 
-            panel.Children.Add(new Border
+            var border = new Border
             {
                 Width = w,
                 Height = h,
                 Margin = new Thickness(1),
                 Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
                 Child = content,
-            });
+            };
+            border.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                NotificationsClicked?.Invoke(this, EventArgs.Empty);
+            };
+            border.MouseRightButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                NotificationsClicked?.Invoke(this, EventArgs.Empty);
+            };
+            panel.Children.Add(border);
         }
 
         return panel;
@@ -1148,6 +1166,8 @@ public partial class DesktopPreviewControl : UserControl
         {
             _trayPreviewIcons = visible
                 .Where(b => !CustomTaskbarWindow.IsDeskSphereTrayIcon(b))
+                .Where(b => !((b.Name ?? "").ToLowerInvariant().Contains("actioncenter")
+                              || (b.Name ?? "").ToLowerInvariant().Contains("centre de notifications")))
                 .ToList();
             _trayPreviewSignature = signature;
         }

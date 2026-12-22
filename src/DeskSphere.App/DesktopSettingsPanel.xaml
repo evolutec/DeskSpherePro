@@ -479,7 +479,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Onglet Zone de notification -->
+                            <!-- Zone de notification -->
                             <Border Style="{StaticResource Ds.Card}"
                                     Margin="0,0,0,12"
                                     Padding="12"
@@ -600,7 +600,6 @@
                             </Border>
                         </StackPanel>
                     </Border>
-
                     <!-- === VUE : NOTIFICATIONS === -->
                     <Border x:Name="NotificationsView"
                             Visibility="Collapsed"
@@ -616,7 +615,7 @@
                                        FontSize="15"
                                        Margin="0,0,0,10" />
 
-                            <!-- Général -->
+                            <!-- Affichage date/heure -->
                             <Border Style="{StaticResource Ds.Card}"
                                     Margin="0,0,0,12"
                                     Padding="12"
@@ -624,117 +623,59 @@
                                     BorderBrush="Transparent"
                                     Background="Transparent">
                                 <StackPanel>
-                                    <TextBlock Text="{loc:Loc Notifications_General}"
-                                               Style="{StaticResource Ds.Text.Label}"
-                                               Margin="0,0,0,8" />
-                                    <CheckBox x:Name="NotificationsEnabledCheck"
-                                              Content="{loc:Loc Notifications_Enable}"
+                                    <CheckBox x:Name="NotificationsShowDateCheck"
+                                              Content="{loc:Loc Taskbar_ShowDate}"
                                               Style="{StaticResource Ds.Input.Check}"
-                                              Margin="0,0,0,8"
-                                              Checked="NotificationsEnabledCheck_Changed"
-                                              Unchecked="NotificationsEnabledCheck_Changed" />
-                                    <CheckBox x:Name="NotificationsSoundCheck"
-                                              Content="{loc:Loc Notifications_Sound}"
+                                              Margin="0,0,0,6"
+                                              Checked="NotificationsShowDateCheck_Changed"
+                                              Unchecked="NotificationsShowDateCheck_Changed" />
+                                    <CheckBox x:Name="NotificationsShowTimeCheck"
+                                              Content="{loc:Loc Taskbar_ShowTime}"
                                               Style="{StaticResource Ds.Input.Check}"
-                                              Margin="0,0,0,8"
-                                              Checked="NotificationsSoundCheck_Changed"
-                                              Unchecked="NotificationsSoundCheck_Changed" />
-                                    <CheckBox x:Name="NotificationsBannersCheck"
-                                              Content="{loc:Loc Notifications_Banners}"
-                                              Style="{StaticResource Ds.Input.Check}"
-                                              Margin="0,0,0,8"
-                                              Checked="NotificationsBannersCheck_Changed"
-                                              Unchecked="NotificationsBannersCheck_Changed" />
+                                              Margin="0,0,0,10"
+                                              Checked="NotificationsShowTimeCheck_Changed"
+                                              Unchecked="NotificationsShowTimeCheck_Changed" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- Position et comportement -->
+                            <!-- Mode paramètres rapides -->
                             <Border Style="{StaticResource Ds.Card}"
                                     Margin="0,0,0,12"
                                     Padding="12"
                                     BorderThickness="0"
                                     BorderBrush="Transparent"
                                     Background="Transparent">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                        <TextBlock Text="{loc:Loc Notifications_Position}"
-                                                   Style="{StaticResource Ds.Text.Label}"
-                                                   Margin="0,0,0,6" />
-                                        <ComboBox x:Name="NotificationsPositionCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="NotificationsPositionCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Notifications_PosBottomRight}" />
-                                            <ComboBoxItem Content="{loc:Loc Notifications_PosBottomLeft}" />
-                                            <ComboBoxItem Content="{loc:Loc Notifications_PosTopRight}" />
-                                            <ComboBoxItem Content="{loc:Loc Notifications_PosTopLeft}" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Notifications_MaxCount}"
-                                                   Style="{StaticResource Ds.Text.Label}"
-                                                   Margin="0,8,0,6" />
-                                        <ComboBox x:Name="NotificationsMaxCountCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,4"
-                                                  SelectionChanged="NotificationsMaxCountCombo_SelectionChanged">
-                                            <ComboBoxItem Content="3" />
-                                            <ComboBoxItem Content="5" />
-                                            <ComboBoxItem Content="10" />
-                                            <ComboBoxItem Content="20" />
-                                        </ComboBox>
-                                    </StackPanel>
-
-                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                                        <TextBlock Text="{loc:Loc Notifications_Duration}"
-                                                   Style="{StaticResource Ds.Text.Label}"
-                                                   Margin="0,0,0,6" />
-                                        <ComboBox x:Name="NotificationsDurationCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="NotificationsDurationCombo_SelectionChanged">
-                                            <ComboBoxItem Content="5 secondes" />
-                                            <ComboBoxItem Content="10 secondes" />
-                                            <ComboBoxItem Content="15 secondes" />
-                                            <ComboBoxItem Content="30 secondes" />
-                                            <ComboBoxItem Content="60 secondes" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Notifications_Opacity}"
-                                                   Style="{StaticResource Ds.Text.Label}"
-                                                   Margin="0,8,0,6" />
-                                        <ComboBox x:Name="NotificationsOpacityCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,4"
-                                                  SelectionChanged="NotificationsOpacityCombo_SelectionChanged">
-                                            <ComboBoxItem Content="70 %" />
-                                            <ComboBoxItem Content="85 %" />
-                                            <ComboBoxItem Content="100 %" />
-                                        </ComboBox>
-                                    </StackPanel>
-                                </Grid>
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Taskbar_QuickSettingsMode}"
+                                               Style="{StaticResource Ds.Text.Label}"
+                                               Margin="0,0,0,8" />
+                                    <ComboBox x:Name="NotificationsQuickSettingsModeCombo"
+                                              Style="{StaticResource Ds.Input.Combo}"
+                                              Margin="0,0,0,8"
+                                              SelectionChanged="NotificationsQuickSettingsModeCombo_SelectionChanged">
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_QuickSettings_Circle}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_QuickSettings_Cards}" />
+                                    </ComboBox>
+                                </StackPanel>
                             </Border>
 
-                            <!-- Apparition -->
+                            <!-- Mode icônes cachées -->
                             <Border Style="{StaticResource Ds.Card}"
-                                    Margin="0,0,0,0"
+                                    Margin="0,0,0,12"
                                     Padding="12"
                                     BorderThickness="0"
                                     BorderBrush="Transparent"
                                     Background="Transparent">
                                 <StackPanel>
-                                    <TextBlock Text="{loc:Loc Notifications_Animation}"
+                                    <TextBlock Text="{loc:Loc Taskbar_HiddenIconsMode}"
                                                Style="{StaticResource Ds.Text.Label}"
                                                Margin="0,0,0,8" />
-                                    <ComboBox x:Name="NotificationsAnimationCombo"
+                                    <ComboBox x:Name="NotificationsHiddenIconsModeCombo"
                                               Style="{StaticResource Ds.Input.Combo}"
-                                              Margin="0,0,0,4"
-                                              SelectionChanged="NotificationsAnimationCombo_SelectionChanged">
-                                        <ComboBoxItem Content="{loc:Loc Notifications_AnimSlide}" />
-                                        <ComboBoxItem Content="{loc:Loc Notifications_AnimFade}" />
-                                        <ComboBoxItem Content="{loc:Loc Notifications_AnimNone}" />
+                                              Margin="0,0,0,8"
+                                              SelectionChanged="NotificationsHiddenIconsModeCombo_SelectionChanged">
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_HiddenIcons_HiddenArea}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_HiddenIcons_AllIcons}" />
                                     </ComboBox>
                                 </StackPanel>
                             </Border>

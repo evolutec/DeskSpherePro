@@ -67,6 +67,24 @@ public enum NativeTaskbarVisibility
     HiddenWhenMaximized,
 }
 
+/// <summary>Mode d'affichage du panneau paramètres rapides dans la zone de notification.</summary>
+public enum QuickSettingsMode
+{
+    /// <summary>Un seul cercle regroupant tous les contrôles rapides.</summary>
+    Circle,
+    /// <summary>Cartes séparées (réseau, son, batterie) affichées côte à côte.</summary>
+    Cards,
+}
+
+/// <summary>Mode d'affichage des icônes de la zone de notification.</summary>
+public enum HiddenIconsMode
+{
+    /// <summary>Afficher la zone « icônes cachées » (flèche upward) avec les icônes secondaires dedans.</summary>
+    ShowHiddenArea,
+    /// <summary>Monter toutes les icônes alignées directement dans la zone de notification.</summary>
+    ShowAllIcons,
+}
+
 /// <summary>Application épinglée à la barre DeskSphere (phase 3, sans aucun script tiers).</summary>
 public sealed class PinnedTaskbarApp
 {
@@ -106,6 +124,14 @@ public sealed class TaskbarSettings
     public bool ShowTaskViewButton { get; set; } = true;
     /// <summary>Barre affichée sur tous les moniteurs (phase 4) ; sinon écran principal uniquement.</summary>
     public bool ShowOnAllMonitors { get; set; } = true;
+    /// <summary>Afficher la date dans la zone de notification (horloge).</summary>
+    public bool ShowDate { get; set; } = true;
+    /// <summary>Afficher l'heure dans la zone de notification (horloge).</summary>
+    public bool ShowTime { get; set; } = true;
+    /// <summary>Mode d'affichage du panneau paramètres rapides (cercle unique ou cartes séparées).</summary>
+    public QuickSettingsMode QuickSettingsMode { get; set; } = QuickSettingsMode.Circle;
+    /// <summary>Mode d'affichage des icônes de la zone de notification (zone cachées ou toutes alignées).</summary>
+    public HiddenIconsMode HiddenIconsMode { get; set; } = HiddenIconsMode.ShowHiddenArea;
     public TaskbarPosition Position { get; set; } = TaskbarPosition.Bottom;
     public TaskbarShape Shape { get; set; } = TaskbarShape.Win11;
     /// <summary>Opacité du fond de la barre, en pourcentage (0–100).</summary>
@@ -156,6 +182,10 @@ public sealed class TaskbarSettings
             HeightDip = HeightDip,
             LengthPercent = LengthPercent,
             IconSpacingDip = IconSpacingDip,
+            ShowDate = ShowDate,
+            ShowTime = ShowTime,
+            QuickSettingsMode = QuickSettingsMode,
+            HiddenIconsMode = HiddenIconsMode,
             ProfileSlug = ProfileSlug,
         };
         clone.PinnedApps = new List<PinnedTaskbarApp>(PinnedApps.Select(p => new PinnedTaskbarApp
@@ -191,6 +221,10 @@ public sealed class TaskbarSettings
         HeightDip = source.HeightDip;
         LengthPercent = source.LengthPercent;
         IconSpacingDip = source.IconSpacingDip;
+        ShowDate = source.ShowDate;
+        ShowTime = source.ShowTime;
+        QuickSettingsMode = source.QuickSettingsMode;
+        HiddenIconsMode = source.HiddenIconsMode;
         ProfileSlug = source.ProfileSlug;
 
         PinnedApps = new List<PinnedTaskbarApp>(source.PinnedApps.Select(p => new PinnedTaskbarApp

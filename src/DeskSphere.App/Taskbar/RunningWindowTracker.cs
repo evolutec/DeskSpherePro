@@ -36,6 +36,30 @@ public static class RunningWindowTracker
     };
 
     private static readonly Dictionary<string, ImageSource?> IconCache = new(StringComparer.OrdinalIgnoreCase);
+    private static ImageSource? _defaultIcon;
+    private static readonly Dictionary<string, (string DllPath, int IconIndex, string? PngPath)> _systemAppIconMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Appliquesystème Windows 11 / 10 avec icônes dans shell32.dll ou imageres.dll
+        { "immersivecontrolpanel.exe", ("C:\\Windows\\System32\\shell32.dll", 316, "C:\\Windows\\ImmersiveControlPanel\\images\\logo.targetsize-72.png") },      // Paramètres (gear)
+        { "systemsettings.exe",        ("C:\\Windows\\System32\\shell32.dll", 316, "C:\\Windows\\ImmersiveControlPanel\\images\\logo.targetsize-72.png") },      // Paramètres Win 11 (gear)
+        { "C:\\Windows\\ImmersiveControlPanel\\SystemSettings.exe", ("C:\\Windows\\System32\\shell32.dll", 316, "C:\\Windows\\ImmersiveControlPanel\\images\\logo.targetsize-72.png") }, // Paramètres Win 11 (chemin complet)
+        { "calc.exe",                  ("C:\\Windows\\System32\\shell32.dll", 47, null) },      // Calculatrice
+        { "explorer.exe",              ("C:\\Windows\\explorer.exe", 0, null) },               // Explorateur
+        { "control.exe",               ("C:\\Windows\\System32\\shell32.dll", 14, null) },      // Panneau de configuration
+        { "taskmgr.exe",               ("C:\\Windows\\System32\\shell32.dll", 7, null) },      // Gestionnaire des tâches
+    };
+
+    /// <summary>
+    /// Mapping des applis UWP modernes (exécutées dans ApplicationFrameHost)
+    /// par nom de famille de package WinRT → (titre d'affichage, DLL icône, index icône).
+    /// L'icône est extraite depuis shell32.dll via ExtractIconEx car l'exe UWP
+    /// n'expose pas d'icône Win32 classique.
+    /// </summary>
+    private static readonly Dictionary<string, (string DisplayName, string DllPath, int IconIndex, string? PngPath)> _uwpAppMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        { "windows.immersivecontrolpanel_cw5n1h2txyewy", ("Paramètres", "C:\\Windows\\System32\\shell32.dll", 316, "C:\\Windows\\ImmersiveControlPanel\\images\\logo.targetsize-72.png") },
+    };
+
     private static readonly HashSet<long> LoggedIncludedOwnHwds = new();
     /// <summary>Handle de la fenêtre principale à exposer comme bouton running (0 = aucune).</summary>
     private static IntPtr includedOwnWindowHwnd;
@@ -110,6 +134,41 @@ public static class RunningWindowTracker
             {
                 using var process = Process.GetProcessById((int)pid);
                 iconPath = process.MainModule?.FileName;
+
+                // Détection des applis UWP modernes (ex: Paramètres Win 11) exécutées
+                // dans ApplicationFrameHost : le module principal est l'hôte, pas l'appli.
+                // On utilise GetPackageFamilyName pour récupérer l'identité réelle.
+                bool isUwpHost = string.Equals(Path.GetFileName(iconPath), "ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase)
+                                  || string.Equals(classNameStr, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase);
+                if (isUwpHost)
+                {
+                    // GetPackageFamilyName ne fonctionne pas sur ApplicationFrameHost (process Win32).
+                    // On identifie l'appli UWP par le titre de la fenêtre.
+                    string? pkgFamily = GetPackageFamilyNameForProcess(process);
+                    if (pkgFamily is null)
+                    {
+                        // Fallback : chercher par titre dans le mapping UWP
+                        foreach (var kvp in _uwpAppMap)
+                        {
+                            if (string.Equals(kvp.Value.DisplayName, text, StringComparison.OrdinalIgnoreCase))
+                            {
+                                pkgFamily = kvp.Key;
+                                break;
+                            }
+                        }
+                    }
+                    FileLog.Write("taskbar", $"UWP host détecté : pkgFamily={pkgFamily ?? "(null)"} isUwpHost={isUwpHost} className={classNameStr}");
+                    if (pkgFamily is not null && _uwpAppMap.TryGetValue(pkgFamily, out var uwpInfo))
+                    {
+                        // Remplacer le titre et le chemin par les valeurs réelles de l'appli UWP
+                        if (string.Equals(text, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
+                            || string.IsNullOrWhiteSpace(text))
+                            text = uwpInfo.DisplayName;
+                        // Format "dllPath#iconIndex" pour que GetIcon extraie la bonne icône
+                        iconPath = $"{uwpInfo.DllPath}#{uwpInfo.IconIndex}";
+                        FileLog.Write("taskbar", $"UWP détecté : pkg={pkgFamily} titre='{text}' iconPath='{iconPath}'");
+                    }
+                }
             }
             catch { /* processus protégé/transitoire : fenêtre sans icône associée */ }
 
@@ -180,29 +239,270 @@ public static class RunningWindowTracker
     public static ImageSource? GetIcon(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
-        if (IconCache.TryGetValue(path, out var cached)) return cached;
 
+        // Support format "dllPath#iconIndex" pour les applis UWP (ex: shell32.dll#32 = gear Paramètres)
+        string dllPath = path;
+        int? iconIndex = null;
+        if (path.Contains('#'))
+        {
+            var parts = path.Split('#', 2);
+            if (parts.Length == 2 && int.TryParse(parts[1], out var idx))
+            {
+                dllPath = parts[0];
+                iconIndex = idx;
+            }
+        }
+
+        string cacheKey = path; // clé de cache = valeur brute (avec #index)
+        if (IconCache.TryGetValue(cacheKey, out var cached)) return cached;
+
+        FileLog.Write("taskbar", $"GetIcon appelé pour : {path}");
         ImageSource? result = null;
         try
         {
-            if (File.Exists(path))
+            // 1. Si un index d'icône est spécifié (UWP), tenter le PNG direct d'abord,
+            //    puis l'extraction depuis la DLL (les indices shell32.dll varient selon Windows)
+            if (iconIndex.HasValue && !string.IsNullOrEmpty(dllPath))
             {
-                // Préférer SHGetFileInfo avec SHGFI_LARGEICON (32×32) : ExtractAssociatedIcon
-                // retourne souvent une icône 16×16 floue une fois étirée, ou rien du tout
-                // pour les applis système modernes (UWP/WinUI3) de System32.
-                result = ExtractIconViaShell(path);
-                if (result is null)
+                // Chercher un PNG direct dans _uwpAppMap
+                string? pngEntryPath = null;
+                foreach (var v in _uwpAppMap.Values)
                 {
-                    result = ExtractIconViaAssociated(path);
+                    if (v.DllPath == dllPath && v.IconIndex == iconIndex.Value && v.PngPath is not null)
+                    {
+                        pngEntryPath = v.PngPath;
+                        break;
+                    }
+                }
+                if (pngEntryPath is not null && File.Exists(pngEntryPath))
+                {
+                    result = LoadPngIcon(pngEntryPath);
+                    FileLog.Write("taskbar", $"GetIcon : PNG chargé pour {path} depuis {pngEntryPath}");
+                }
+                if (result is null && File.Exists(dllPath))
+                {
+                    result = ExtractIconFromDll(dllPath, iconIndex.Value);
+                }
+            }
+
+            // 2. Sinon, extraction standard depuis le fichier
+            if (result is null)
+            {
+                if (!File.Exists(dllPath))
+                {
+                    FileLog.Write("taskbar", $"GetIcon : fichier introuvable {dllPath}");
+                }
+                else
+                {
+                    // Préférer SHGetFileInfo avec SHGFI_LARGEICON (32×32) : ExtractAssociatedIcon
+                    // retourne souvent une icône 16×16 floue une fois étirée, ou rien du tout
+                    // pour les applis système modernes (UWP/WinUI3) de System32.
+                    result = ExtractIconViaShell(dllPath);
+                    if (result is null)
+                    {
+                        result = ExtractIconViaAssociated(dllPath);
+                    }
+
+                    // Si l'extraction standard échoue (ex: applis UWP comme Paramètres),
+                    // tenter le mapping système avec recherche sur le filesystem.
+                    if (result is null)
+                    {
+                        result = TryResolveSystemAppIcon(dllPath);
+                    }
                 }
             }
         }
-        catch { result = null; }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Erreur extraction icône {path} : {ex.Message}");
+            result = null;
+        }
 
-        IconCache[path] = result;
+        IconCache[cacheKey] = result;
         if (result is null)
-            FileLog.Write("taskbar", $"Aucune icône extraite pour : {path}");
+        {
+            FileLog.Write("taskbar", $"Aucune icône extraite pour : {path} (fallback icône app)");
+            result = DefaultIcon;
+        }
         return result;
+    }
+
+    /// <summary>Extrait une icône par son index depuis une DLL de ressources (ex: shell32.dll).</summary>
+    private static ImageSource? ExtractIconFromDll(string dllPath, int iconIndex)
+    {
+        try
+        {
+            var hIcons = new IntPtr[1];
+            var hIconsSmall = new IntPtr[1];
+            int count = ExtractIconEx(dllPath, iconIndex, hIcons, hIconsSmall, 1);
+            FileLog.Write("taskbar", $"ExtractIconEx {dllPath} index={iconIndex} count={count} hIcon={(hIcons[0] == IntPtr.Zero ? "null" : "ok")}");
+            if (count <= 0 || hIcons[0] == IntPtr.Zero) return null;
+            try
+            {
+                using var icon = System.Drawing.Icon.FromHandle(hIcons[0]);
+                using var bmp = icon.ToBitmap();
+                using var ms = new MemoryStream();
+                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                ms.Position = 0;
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = ms;
+                image.EndInit();
+                image.Freeze();
+                FileLog.Write("taskbar", $"Icône extraite avec succès depuis {dllPath} index={iconIndex}");
+                return image;
+            }
+            finally
+            {
+                DestroyIcon(hIcons[0]);
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Erreur ExtractIconEx {dllPath} index={iconIndex} : {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Charge un icône PNG directement depuis un fichier image.</summary>
+    private static ImageSource? LoadPngIcon(string pngPath)
+    {
+        try
+        {
+            if (!File.Exists(pngPath)) return null;
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.UriSource = new Uri(pngPath, UriKind.Absolute);
+            image.EndInit();
+            image.Freeze();
+            FileLog.Write("taskbar", $"PNG chargé avec succès depuis {pngPath}");
+            return image;
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Erreur chargement PNG {pngPath} : {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Tente de récupérer l'icône d'une appli système connue en cherchant dans le filesystem
+    /// (DLL ressources, package WindowsApps, etc.).
+    /// </summary>
+    private static ImageSource? TryResolveSystemAppIcon(string path)
+    {
+        var fileName = System.IO.Path.GetFileName(path);
+        FileLog.Write("taskbar", $"TryResolveSystemAppIcon : fileName={fileName}, path={path}");
+        if (!_systemAppIconMap.TryGetValue(fileName, out var mapping))
+        {
+            FileLog.Write("taskbar", $"TryResolveSystemAppIcon : mapping NON trouvé pour {fileName}");
+            return null;
+        }
+        FileLog.Write("taskbar", $"TryResolveSystemAppIcon : mapping trouvé pour {fileName} → {mapping.DllPath}#{mapping.IconIndex}");
+
+        var (dllPath, iconIndex, pngPath) = mapping;
+        // Tenter le PNG direct d'abord
+        if (pngPath is not null && File.Exists(pngPath))
+        {
+            FileLog.Write("taskbar", $"TryResolveSystemAppIcon : PNG chargé pour {fileName} depuis {pngPath}");
+            return LoadPngIcon(pngPath);
+        }
+        if (!File.Exists(dllPath))
+        {
+            FileLog.Write("taskbar", $"TryResolveSystemAppIcon : DLL introuvable {dllPath}");
+            return null;
+        }
+
+        try
+        {
+            // Extraire l'icône par index depuis la DLL ressource via ExtractIconEx
+            var hIcons = new IntPtr[1];
+            var hIconsSmall = new IntPtr[1];
+            int count = ExtractIconEx(dllPath, iconIndex, hIcons, hIconsSmall, 1);
+            FileLog.Write("taskbar", $"TryResolveSystemAppIcon ExtractIconEx {dllPath} index={iconIndex} count={count} hIcon={(hIcons[0] == IntPtr.Zero ? "null" : "ok")}");
+            if (count <= 0 || hIcons[0] == IntPtr.Zero) return null;
+            try
+            {
+                using var icon = System.Drawing.Icon.FromHandle(hIcons[0]);
+                using var bmp = icon.ToBitmap();
+                using var ms = new MemoryStream();
+                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                ms.Position = 0;
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = ms;
+                image.EndInit();
+                image.Freeze();
+                return image;
+            }
+            finally
+            {
+                DestroyIcon(hIcons[0]);
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Erreur icône système {fileName} depuis {dllPath} : {ex.Message}");
+            return null;
+        }
+    }
+
+    private static ImageSource? DefaultIcon
+    {
+        get
+        {
+            if (_defaultIcon is not null) return _defaultIcon;
+            try
+            {
+                var uri = new Uri("pack://application:,,,/Resources/icon.png", UriKind.Absolute);
+                _defaultIcon = new BitmapImage(uri);
+                _defaultIcon.Freeze();
+            }
+            catch
+            {
+                _defaultIcon = null;
+            }
+            return _defaultIcon;
+        }
+    }
+
+    /// <summary>
+    /// Récupère le nom de famille de package WinRT d'un processus (pour les applis UWP
+    /// exécutées dans ApplicationFrameHost). Retourne null si le processus n'est pas
+    /// un packaged UWP ou si l'API n'est pas disponible.
+    /// </summary>
+    private static string? GetPackageFamilyNameForProcess(Process process)
+    {
+        try
+        {
+            IntPtr hProcess;
+            try
+            {
+                hProcess = process.Handle; // peut lever si accès refusé
+            }
+            catch
+            {
+                return null;
+            }
+
+            uint length = 0;
+            // Premier appel pour obtenir la taille requise
+            int hr = GetPackageFamilyName(hProcess, ref length, null!);
+            // ERROR_INSUFFICIENT_BUFFER (122) est attendu au premier appel
+            if (hr != 122 || length == 0) return null;
+
+            var sb = new StringBuilder((int)length);
+            hr = GetPackageFamilyName(hProcess, ref length, sb);
+            if (hr != 0) return null;
+            return sb.ToString();
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static ImageSource? ExtractIconViaShell(string path)
@@ -215,7 +515,7 @@ public static class RunningWindowTracker
         SHFILEINFO shfi = new();
         int cbFileInfo = System.Runtime.InteropServices.Marshal.SizeOf(shfi);
         IntPtr hImg = SHGetFileInfo(path, 0, ref shfi, (uint)cbFileInfo,
-            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
+            SHGFI_ICON | SHGFI_LARGEICON);
         if (hImg == IntPtr.Zero || shfi.hIcon == IntPtr.Zero) return null;
         try
         {
@@ -369,7 +669,13 @@ public static class RunningWindowTracker
     private static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, int nIcons);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetPackageFamilyName(IntPtr hProcess, ref uint packageFamilyNameLength, StringBuilder packageFamilyName);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEINFO

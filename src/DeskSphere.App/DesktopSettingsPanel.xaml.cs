@@ -126,7 +126,6 @@ public partial class DesktopSettingsPanel : UserControl
                 InitTaskbarUI();
                 break;
             case ViewMode.Notifications:
-                InitNotificationsUI();
                 break;
         }
     }
@@ -498,117 +497,6 @@ public partial class DesktopSettingsPanel : UserControl
 
     // ==================== Notifications ====================
 
-    private void InitNotificationsUI()
-    {
-        _initializing = true;
-        try
-        {
-            NotificationsEnabledCheck.IsChecked = _notificationSettings.Enabled;
-            NotificationsSoundCheck.IsChecked = _notificationSettings.Sound;
-            NotificationsBannersCheck.IsChecked = _notificationSettings.Banners;
-
-            NotificationsPositionCombo.SelectedIndex = (int)_notificationSettings.Position;
-            NotificationsMaxCountCombo.SelectedIndex = _notificationSettings.MaxSimultaneous switch
-            {
-                3 => 0, 5 => 1, 10 => 2, _ => 3
-            };
-            NotificationsDurationCombo.SelectedIndex = _notificationSettings.DurationSeconds switch
-            {
-                5 => 0, 10 => 1, 15 => 2, 30 => 3, _ => 4
-            };
-            NotificationsOpacityCombo.SelectedIndex = _notificationSettings.OpacityPercent switch
-            {
-                70 => 0, 85 => 1, _ => 2
-            };
-            NotificationsAnimationCombo.SelectedIndex = (int)_notificationSettings.Animation;
-        }
-        finally
-        {
-            _initializing = false;
-        }
-    }
-
-    private void NotificationsEnabledCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializing) return;
-        _notificationSettings.Enabled = NotificationsEnabledCheck.IsChecked == true;
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
-    private void NotificationsSoundCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializing) return;
-        _notificationSettings.Sound = NotificationsSoundCheck.IsChecked == true;
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
-    private void NotificationsBannersCheck_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_initializing) return;
-        _notificationSettings.Banners = NotificationsBannersCheck.IsChecked == true;
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
-    private void NotificationsPositionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializing || NotificationsPositionCombo.SelectedItem is not ComboBoxItem) return;
-        _notificationSettings.Position = (NotificationPosition)NotificationsPositionCombo.SelectedIndex;
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
-    private void NotificationsMaxCountCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializing || NotificationsMaxCountCombo.SelectedItem is not ComboBoxItem) return;
-        _notificationSettings.MaxSimultaneous = NotificationsMaxCountCombo.SelectedIndex switch
-        {
-            0 => 3, 1 => 5, 2 => 10, _ => 20
-        };
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
-    private void NotificationsDurationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializing || NotificationsDurationCombo.SelectedItem is not ComboBoxItem) return;
-        _notificationSettings.DurationSeconds = NotificationsDurationCombo.SelectedIndex switch
-        {
-            0 => 5, 1 => 10, 2 => 15, 3 => 30, _ => 60
-        };
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
-    private void NotificationsOpacityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializing || NotificationsOpacityCombo.SelectedItem is not ComboBoxItem) return;
-        _notificationSettings.OpacityPercent = NotificationsOpacityCombo.SelectedIndex switch
-        {
-            0 => 70, 1 => 85, _ => 100
-        };
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
-    private void NotificationsAnimationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_initializing || NotificationsAnimationCombo.SelectedItem is not ComboBoxItem) return;
-        _notificationSettings.Animation = (NotificationAnimation)NotificationsAnimationCombo.SelectedIndex;
-        _onNotificationSettingsChanged?.Invoke(_notificationSettings);
-        _mainWindow.RefreshDesktopPreview();
-        MarkPending();
-    }
-
     /// <summary>Visibilité des icônes en attente (vue Icons uniquement), reflétant les VM du catalogue.
     /// Clé = SnapshotName (clé des layouts, identique à PreviewIconEntry.Name).
     /// Null lorsque le panneau n'est pas en vue Icons.</summary>
@@ -815,7 +703,7 @@ public partial class DesktopSettingsPanel : UserControl
             _taskbarSettings.PinnedApps.Remove(app);
             RefreshTaskbarPinnedList();
             _mainWindow.RefreshDesktopPreview();
-        MarkPending();
+            MarkPending();
         }
     }
 
@@ -991,6 +879,38 @@ public partial class DesktopSettingsPanel : UserControl
         MarkPending();
     }
 
+    private void NotificationsShowDateCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        _taskbarSettings.ShowDate = NotificationsShowDateCheck.IsChecked == true;
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
+    }
+
+    private void NotificationsShowTimeCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing) return;
+        _taskbarSettings.ShowTime = NotificationsShowTimeCheck.IsChecked == true;
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
+    }
+
+    private void NotificationsQuickSettingsModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsQuickSettingsModeCombo.SelectedItem is not ComboBoxItem) return;
+        _taskbarSettings.QuickSettingsMode = (QuickSettingsMode)NotificationsQuickSettingsModeCombo.SelectedIndex;
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
+    }
+
+    private void NotificationsHiddenIconsModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsHiddenIconsModeCombo.SelectedItem is not ComboBoxItem) return;
+        _taskbarSettings.HiddenIconsMode = (HiddenIconsMode)NotificationsHiddenIconsModeCombo.SelectedIndex;
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
+    }
+
     private void AddTaskbarPinned_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog
@@ -1059,7 +979,7 @@ public partial class DesktopSettingsPanel : UserControl
         {
             RefreshTaskbarPinnedList();
             _mainWindow.RefreshDesktopPreview();
-        MarkPending();
+            MarkPending();
         }
     }
 

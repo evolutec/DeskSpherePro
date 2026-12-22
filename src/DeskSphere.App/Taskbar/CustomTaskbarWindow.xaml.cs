@@ -2027,6 +2027,13 @@ public partial class CustomTaskbarWindow : Window
             // voisines, ex. la batterie).
             if (IsDeskSphereTrayIcon(trayButton)) continue;
 
+            // Icône "Action Center" / centre de notifications (cloche) : supprimée
+            // de la zone de notification custom. Le clic sur n'importe quelle icône
+            // de notification ouvre le panel notifications (Win+N).
+            var tbName = (trayButton.Name ?? "").ToLowerInvariant();
+            if (tbName.Contains("actioncenter") || tbName.Contains("centre de notifications"))
+                continue;
+
             double alongDip;
             if (trayButton.IsRegistryOnly)
             {
@@ -2476,65 +2483,12 @@ public partial class CustomTaskbarWindow : Window
 
         string key = $"{kind}:{button.ClassName}:{button.Name}";
 
-        // Quick Settings : panneau natif Windows 11 (pas notre flyout). Un clic
-        // l'ouvre/rouvre le natif ; Réseau / Batterie / Son ouvrent leurs flyouts
-        // maison avec leur propre toggle (IsOpenFor).
-        if (kind == TrayKind.QuickSettings)
-        {
-            OpenQuickSettings();
-            return;
-        }
-
-        if (_trayFlyout is not null && _trayFlyout.IsOpenFor(key))
-        {
-            CloseTrayFlyout();
-            return;
-        }
-
-        switch (kind)
-        {
-            case TrayKind.Volume:
-                ShowVolumeFlyout(key, anchor);
-                break;
-            case TrayKind.Battery:
-                ShowBatteryFlyout(key, anchor);
-                break;
-            case TrayKind.Network:
-                ShowNetworkFlyout(key, anchor);
-                break;
-            case TrayKind.Hidden:
-                OpenHiddenIcons(button);
-                break;
-            default:
-                // Icône registre-only : pas d'élément UIA, activer le processus
-                // via son chemin exe (sans toucher à la barre native ni UIA).
-                if (button.IsRegistryOnly)
-                {
-                    if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
-                    {
-                        ActivateTrayApplication(button.ExecutablePath);
-                        break;
-                    }
-                    // Pas de chemin exe : repli UIA / clic synthétique.
-                    bool invoked = false;
-                    try { invoked = NativeTrayService.InvokeByName(button.Name, _monitorPx); }
-                    catch { /* repli synthétique */ }
-                    if (!invoked) SyntheticTrayClick(button, rightButton: false);
-                }
-                else
-                {
-                    bool invoked = false;
-                    if (!_nativeHidden)
-                    {
-                        // Barre native cachée : UIA sur la source cloquée peut bloquer
-                        // l'UI (~60 s) — aller directement au clic posté (SyntheticTrayClick).
-                        try { invoked = NativeTrayService.Invoke(button, _monitorPx); }
-                        catch { /* repli synthétique */ }
-                    }
-                    if (!invoked) SyntheticTrayClick(button, rightButton: false);
-                }
-                break;
-        }
+        // Toute icône de la zone de notification (batterie, son, réseau, chevron,
+        // paramètres rapides et toutes les autres) ouvre le panel notifications
+        // Windows (Win+N) — plus de flyouts individuels ni d'ouvertures d'applis.
+        try { SystemInput.ToggleNotificationCenter(); }
+        catch { /* fallback ignoré */ }
+        return;
     }
 
     private void OpenQuickSettings()

@@ -271,7 +271,6 @@ public sealed class NativeTaskbarHiderService : IDisposable
     {
         if (string.Equals(diag, _lastDiag, StringComparison.Ordinal)) return;
         _lastDiag = diag;
-        FileLog.Write("taskbar", $"Hider.Evaluate : {diag}");
     }
 
     /// <summary>Réaffiche toutes les barres natives masquées (désactivation, fermeture).</summary>

@@ -270,6 +270,15 @@
   <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>Épaisse</value></data>
   <data name="Taskbar_Length" xml:space="preserve"><value>Longueur de la barre</value></data>
   <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>Bouton Windows (Démarrer)</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Afficher sur tous les écrans</value></data>
+  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Barre des tâches native Windows 11</value></data>
+  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>Visible (inchangée)</value></data>
+  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>Toujours cachée</value></data>
+  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>Cachée quand une fenêtre est maximisée</value></data>
+  <data name="Taskbar_NativeNote" xml:space="preserve"><value>Barre cachée : DeskSphere masque la barre native sur les moniteurs portant sa barre (la vôtre reste). Si DeskSphere se ferme brutalement, lancez restore-native-taskbar.ps1 dans %LOCALAPPDATA%\DeskSphere\Taskbar pour la restaurer.</value></data>
+  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>Boutons système</value></data>
+  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>Bouton Démarrer</value></data>
+  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>Bouton Affichage des tâches</value></data>
   <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>Menu Démarrer</value></data>
   <data name="Taskbar_Volume" xml:space="preserve"><value>Volume</value></data>
   <data name="Taskbar_Battery" xml:space="preserve"><value>Batterie</value></data>
@@ -285,17 +294,15 @@
   <data name="Taskbar_Connected" xml:space="preserve"><value>Connecté</value></data>
   <data name="Taskbar_NotConnected" xml:space="preserve"><value>Non connecté</value></data>
   <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>Aucun périphérique de sortie audio détecté. Clic droit sur une icône tray pour le menu natif.</value></data>
-  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>Windows conserve les icônes de notification cachées dans sa zone de débordement. Ouvrez-la (le panneau natif apparaît une fois) :</value></data>
-  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>Ouvrir la zone des icônes cachées</value></data>
-  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Barre des tâches native Windows 11</value></data>
-  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>Visible (inchangée)</value></data>
-  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>Toujours cachée</value></data>
-  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>Cachée quand une fenêtre est maximisée</value></data>
-  <data name="Taskbar_NativeNote" xml:space="preserve"><value>Barre cachée : DeskSphere masque la barre native sur les moniteurs portant sa barre (la vôtre reste). Si DeskSphere se ferme brutalement, lancez restore-native-taskbar.ps1 dans %LOCALAPPDATA%\DeskSphere\Taskbar pour la restaurer.</value></data>
-  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>Afficher sur tous les écrans</value></data>
-  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>Boutons système</value></data>
-  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>Bouton Démarrer</value></data>
-  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>Bouton Affichage des tâches</value></data>
+  <data name="Taskbar_Connected" xml:space="preserve"><value>Connecté</value></data>
+  <data name="Taskbar_ShowDate" xml:space="preserve"><value>Afficher la date</value></data>
+  <data name="Taskbar_ShowTime" xml:space="preserve"><value>Afficher l'heure</value></data>
+  <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>Panneau Paramètres rapides</value></data>
+  <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>Cercle unique (tous les contrôles)</value></data>
+  <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>Cartes séparées (réseau, son, batterie)</value></data>
+  <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>Zone icônes cachées</value></data>
+  <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>Afficher la zone icônes cachées (chevron)</value></data>
+  <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>Afficher toutes les icônes alignées en zone de notification</value></data>
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>Phase 4 : icônes centrées possibles, barre sur chaque écran (zone de travail réservée sur l'écran principal uniquement), zone de notification clonée depuis Windows (icônes cachées, réseau, volume, batterie...). Survolez un bouton environ 0,5 s pour afficher ses aperçus.</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>Aucune fenêtre ouverte</value></data>

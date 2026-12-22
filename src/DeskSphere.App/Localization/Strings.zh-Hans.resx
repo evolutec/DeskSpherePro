@@ -270,6 +270,7 @@
   <data name="Taskbar_ThicknessThick" xml:space="preserve"><value>粗</value></data>
   <data name="Taskbar_Length" xml:space="preserve"><value>任务栏长度</value></data>
   <data name="Taskbar_ShowWindowsButton" xml:space="preserve"><value>Windows 开始按钮</value></data>
+  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>在所有显示器上显示</value></data>
   <data name="Taskbar_WindowsTooltip" xml:space="preserve"><value>开始菜单</value></data>
   <data name="Taskbar_Volume" xml:space="preserve"><value>音量</value></data>
   <data name="Taskbar_Battery" xml:space="preserve"><value>电池</value></data>
@@ -285,17 +286,15 @@
   <data name="Taskbar_Connected" xml:space="preserve"><value>已连接</value></data>
   <data name="Taskbar_NotConnected" xml:space="preserve"><value>未连接</value></data>
   <data name="Taskbar_NoAudioDevice" xml:space="preserve"><value>未检测到音频输出设备。右键单击托盘图标可打开原生菜单。</value></data>
-  <data name="Taskbar_HiddenIconsNote" xml:space="preserve"><value>Windows 将隐藏的通知图标保存在溢出区域中。请打开它（原生面板会显示一次）：</value></data>
-  <data name="Taskbar_OpenHiddenIcons" xml:space="preserve"><value>打开隐藏图标区域</value></data>
-  <data name="Taskbar_NativeTaskbar" xml:space="preserve"><value>Windows 11 原生任务栏</value></data>
-  <data name="Taskbar_NativeVisible" xml:space="preserve"><value>可见（不变）</value></data>
-  <data name="Taskbar_NativeHidden" xml:space="preserve"><value>始终隐藏</value></data>
-  <data name="Taskbar_NativeHiddenWhenMaximized" xml:space="preserve"><value>窗口最大化时隐藏</value></data>
-  <data name="Taskbar_NativeNote" xml:space="preserve"><value>隐藏时，DeskSphere 会隐藏其任务栏所在显示器上的原生任务栏（您的任务栏保留）。如果 DeskSphere 异常关闭，请运行 %LOCALAPPDATA%\DeskSphere\Taskbar 中的 restore-native-taskbar.ps1 进行恢复。</value></data>
-  <data name="Taskbar_ShowOnAllMonitors" xml:space="preserve"><value>在所有显示器上显示</value></data>
-  <data name="Taskbar_SystemButtons" xml:space="preserve"><value>系统按钮</value></data>
-  <data name="Taskbar_ShowStartButton" xml:space="preserve"><value>开始按钮</value></data>
-  <data name="Taskbar_ShowTaskViewButton" xml:space="preserve"><value>任务视图按钮</value></data>
+  <data name="Taskbar_Connected" xml:space="preserve"><value>已连接</value></data>
+  <data name="Taskbar_ShowDate" xml:space="preserve"><value>显示日期</value></data>
+  <data name="Taskbar_ShowTime" xml:space="preserve"><value>显示时间</value></data>
+  <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>快速设置面板</value></data>
+  <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>单个圆圈（所有控件）</value></data>
+  <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>独立卡片（网络、声音、电池）</value></data>
+  <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>隐藏图标区域</value></data>
+  <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>显示隐藏图标区域（溢出符号）</value></data>
+  <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>在通知区域显示所有对齐的图标</value></data>
   <data name="Taskbar_NotePhase4" xml:space="preserve"><value>第 4 阶段：图标可以居中，该栏显示在每个显示器上（仅主显示器保留工作区），通知区域从 Windows 克隆（隐藏图标、网络、音量、电池...）。将鼠标悬停约 0.5 秒在按钮上即可预览其窗口。</value></data>
   <data name="Taskbar_StartTooltip" xml:space="preserve"><value>DeskSphere</value></data>
   <data name="Taskbar_RunningEmpty" xml:space="preserve"><value>没有打开的窗口</value></data>
