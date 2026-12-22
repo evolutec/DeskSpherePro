@@ -142,6 +142,7 @@
   <data name="Panel_Settings" xml:space="preserve"><value>الإعدادات</value></data>
   <data name="Panel_State" xml:space="preserve"><value>الحالة</value></data>
   <data name="Common_Close" xml:space="preserve"><value>إغلاق</value></data>
+  <data name="Common_Apply" xml:space="preserve"><value>تطبيق</value></data>
   <data name="Panel_NoProfile" xml:space="preserve"><value>لا يوجد ملف تحديد ملف شخصي</value></data>
   <data name="Panel_StateProfile" xml:space="preserve"><value>حالة الملف الشخصي</value></data>
   <data name="Panel_Active" xml:space="preserve"><value>نشط</value></data>

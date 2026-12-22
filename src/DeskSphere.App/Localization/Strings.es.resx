@@ -142,6 +142,7 @@
   <data name="Panel_Settings" xml:space="preserve"><value>Configuración</value></data>
   <data name="Panel_State" xml:space="preserve"><value>Estado</value></data>
   <data name="Common_Close" xml:space="preserve"><value>Cerrar</value></data>
+  <data name="Common_Apply" xml:space="preserve"><value>Aplicar</value></data>
   <data name="Panel_NoProfile" xml:space="preserve"><value>Ningún perfil seleccionado</value></data>
   <data name="Panel_StateProfile" xml:space="preserve"><value>Estado del perfil</value></data>
   <data name="Panel_Active" xml:space="preserve"><value>Activo</value></data>

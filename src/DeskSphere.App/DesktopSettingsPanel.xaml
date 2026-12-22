@@ -285,101 +285,178 @@
                                        FontSize="15"
                                        Margin="0,0,0,10" />
 
-                            <!-- Onglet Apparence -->
+                            <!-- Onglet Apparence : une option par ligne -->
                             <Border Style="{StaticResource Ds.Card}"
                                     Margin="0,0,0,12"
                                     Padding="12"
                                     BorderThickness="0"
                                     BorderBrush="Transparent"
                                     Background="Transparent">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                        <CheckBox x:Name="TaskbarEnabledCheck"
-                                                  Content="{loc:Loc Taskbar_EnableCustom}"
-                                                  Style="{StaticResource Ds.Input.Check}"
-                                                  Margin="0,0,0,6"
-                                                  Checked="TaskbarEnabledCheck_Changed"
-                                                  Unchecked="TaskbarEnabledCheck_Changed" />
-                                        <CheckBox x:Name="TaskbarAutoHideCheck"
-                                                  Content="{loc:Loc Taskbar_AutoHide}"
-                                                  Style="{StaticResource Ds.Input.Check}"
-                                                  Margin="0,0,0,10"
-                                                  Checked="TaskbarAutoHideCheck_Changed"
-                                                  Unchecked="TaskbarAutoHideCheck_Changed" />
+                                <StackPanel>
+                                    <CheckBox x:Name="TaskbarEnabledCheck"
+                                              Content="{loc:Loc Taskbar_EnableCustom}"
+                                              Style="{StaticResource Ds.Input.Check}"
+                                              Margin="0,0,0,6"
+                                              Checked="TaskbarEnabledCheck_Changed"
+                                              Unchecked="TaskbarEnabledCheck_Changed" />
+                                    <CheckBox x:Name="TaskbarAutoHideCheck"
+                                              Content="{loc:Loc Taskbar_AutoHide}"
+                                              Style="{StaticResource Ds.Input.Check}"
+                                              Margin="0,0,0,10"
+                                              Checked="TaskbarAutoHideCheck_Changed"
+                                              Unchecked="TaskbarAutoHideCheck_Changed" />
                                         <TextBlock Text="{loc:Loc Taskbar_Position}"
                                                    Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarPositionCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="TaskbarPositionCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosBottom}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosTop}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosLeft}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_PosRight}" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_Shape}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarShapeCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="TaskbarShapeCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeWin11}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapePill}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeClassic}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeParallelepiped}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock2}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock3}" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_Thickness}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarThicknessCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="TaskbarThicknessCombo_SelectionChanged">
-                                            <ComboBoxItem Content="36 DIP" />
-                                            <ComboBoxItem Content="44 DIP" />
-                                            <ComboBoxItem Content="56 DIP" />
-                                            <ComboBoxItem Content="72 DIP" />
-                                            <ComboBoxItem Content="88 DIP" />
-                                            <ComboBoxItem Content="104 DIP" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_Length}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarLengthCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="TaskbarLengthCombo_SelectionChanged">
-                                            <ComboBoxItem Content="50 %" />
-                                            <ComboBoxItem Content="65 %" />
-                                            <ComboBoxItem Content="75 %" />
-                                            <ComboBoxItem Content="85 %" />
-                                            <ComboBoxItem Content="100 %" />
-                                        </ComboBox>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <Button x:Name="TaskbarPositionBottomButton"
+                                                    Width="34" Height="34"
+                                                    Margin="0,0,6,0"
+                                                    Padding="0"
+                                                    Click="TaskbarPositionButton_Click"
+                                                    Style="{StaticResource Ds.Button.Secondary}">
+                                                <Border Width="24" Height="24" BorderBrush="{DynamicResource DsMuted}" BorderThickness="1" CornerRadius="2" Padding="2">
+                                                    <Border BorderBrush="{DynamicResource DsMuted}" BorderThickness="0,0,0,2" Padding="2" />
+                                                </Border>
+                                            </Button>
+                                            <Button x:Name="TaskbarPositionTopButton"
+                                                    Width="34" Height="34"
+                                                    Margin="0,0,6,0"
+                                                    Padding="0"
+                                                    Click="TaskbarPositionButton_Click"
+                                                    Style="{StaticResource Ds.Button.Secondary}">
+                                                <Border Width="24" Height="24" BorderBrush="{DynamicResource DsMuted}" BorderThickness="1" CornerRadius="2" Padding="2">
+                                                    <Border BorderBrush="{DynamicResource DsMuted}" BorderThickness="0,2,0,0" Padding="2" />
+                                                </Border>
+                                            </Button>
+                                            <Button x:Name="TaskbarPositionLeftButton"
+                                                    Width="34" Height="34"
+                                                    Margin="0,0,6,0"
+                                                    Padding="0"
+                                                    Click="TaskbarPositionButton_Click"
+                                                    Style="{StaticResource Ds.Button.Secondary}">
+                                                <Border Width="24" Height="24" BorderBrush="{DynamicResource DsMuted}" BorderThickness="1" CornerRadius="2" Padding="2">
+                                                    <Border BorderBrush="{DynamicResource DsMuted}" BorderThickness="2,0,0,0" Padding="2" />
+                                                </Border>
+                                            </Button>
+                                            <Button x:Name="TaskbarPositionRightButton"
+                                                    Width="34" Height="34"
+                                                    Margin="0,0,0,0"
+                                                    Padding="0"
+                                                    Click="TaskbarPositionButton_Click"
+                                                    Style="{StaticResource Ds.Button.Secondary}">
+                                                <Border Width="24" Height="24" BorderBrush="{DynamicResource DsMuted}" BorderThickness="1" CornerRadius="2" Padding="2">
+                                                    <Border BorderBrush="{DynamicResource DsMuted}" BorderThickness="0,0,2,0" Padding="2" />
+                                                </Border>
+                                            </Button>
+                                        </StackPanel>
+                                    <TextBlock Text="{loc:Loc Taskbar_Shape}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <ComboBox x:Name="TaskbarShapeCombo"
+                                              Style="{StaticResource Ds.Input.Combo}"
+                                              Margin="0,0,0,8"
+                                              SelectionChanged="TaskbarShapeCombo_SelectionChanged">
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_ShapeWin11}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_ShapePill}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_ShapeClassic}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_ShapeParallelepiped}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock2}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_ShapeDock3}" />
+                                    </ComboBox>
+                                    <TextBlock Text="{loc:Loc Taskbar_Thickness}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <TextBlock Text="{loc:Loc Taskbar_Thickness}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button x:Name="TaskbarThickness36Button"
+                                                Width="40" Height="40"
+                                                Margin="0,0,6,0"
+                                                Padding="0"
+                                                Click="TaskbarThicknessButton_Click"
+                                                Tag="36"
+                                                Style="{StaticResource Ds.Button.Secondary}"
+                                                ToolTip="36 DIP">
+                                            <Border Width="24" Height="12" Background="{DynamicResource DsAccent}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Button>
+                                        <Button x:Name="TaskbarThickness44Button"
+                                                Width="40" Height="40"
+                                                Margin="0,0,6,0"
+                                                Padding="0"
+                                                Click="TaskbarThicknessButton_Click"
+                                                Tag="44"
+                                                Style="{StaticResource Ds.Button.Secondary}"
+                                                ToolTip="44 DIP">
+                                            <Border Width="24" Height="16" Background="{DynamicResource DsAccent}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Button>
+                                        <Button x:Name="TaskbarThickness56Button"
+                                                Width="40" Height="40"
+                                                Margin="0,0,6,0"
+                                                Padding="0"
+                                                Click="TaskbarThicknessButton_Click"
+                                                Tag="56"
+                                                Style="{StaticResource Ds.Button.Secondary}"
+                                                ToolTip="56 DIP">
+                                            <Border Width="24" Height="22" Background="{DynamicResource DsAccent}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Button>
+                                        <Button x:Name="TaskbarThickness72Button"
+                                                Width="40" Height="40"
+                                                Margin="0,0,6,0"
+                                                Padding="0"
+                                                Click="TaskbarThicknessButton_Click"
+                                                Tag="72"
+                                                Style="{StaticResource Ds.Button.Secondary}"
+                                                ToolTip="72 DIP">
+                                            <Border Width="24" Height="28" Background="{DynamicResource DsAccent}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Button>
+                                        <Button x:Name="TaskbarThickness88Button"
+                                                Width="40" Height="40"
+                                                Margin="0,0,6,0"
+                                                Padding="0"
+                                                Click="TaskbarThicknessButton_Click"
+                                                Tag="88"
+                                                Style="{StaticResource Ds.Button.Secondary}"
+                                                ToolTip="88 DIP">
+                                            <Border Width="24" Height="34" Background="{DynamicResource DsAccent}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Button>
+                                        <Button x:Name="TaskbarThickness104Button"
+                                                Width="40" Height="40"
+                                                Margin="0,0,0,0"
+                                                Padding="0"
+                                                Click="TaskbarThicknessButton_Click"
+                                                Tag="104"
+                                                Style="{StaticResource Ds.Button.Secondary}"
+                                                ToolTip="104 DIP">
+                                            <Border Width="24" Height="40" Background="{DynamicResource DsAccent}" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Button>
                                     </StackPanel>
-
-                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                                        <TextBlock Text="{loc:Loc Taskbar_AccentColor}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <WrapPanel x:Name="TaskbarColorPanel" Margin="0,0,0,10" />
-                                        <TextBlock Text="{loc:Loc Taskbar_Opacity}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarOpacityCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="TaskbarOpacityCombo_SelectionChanged">
-                                            <ComboBoxItem Content="50 %" />
-                                            <ComboBoxItem Content="70 %" />
-                                            <ComboBoxItem Content="85 %" />
-                                            <ComboBoxItem Content="100 %" />
-                                        </ComboBox>
-                                    </StackPanel>
-                                </Grid>
+                                    <TextBlock Text="{loc:Loc Taskbar_Length}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <Slider x:Name="TaskbarLengthSlider"
+                                            Style="{StaticResource Ds.Input.Slider}"
+                                            Minimum="50" Maximum="100" TickFrequency="5"
+                                            IsSnapToTickEnabled="True"
+                                            Margin="0,0,0,8"
+                                            ValueChanged="TaskbarLengthSlider_ValueChanged" />
+                                    <TextBlock x:Name="TaskbarLengthValue"
+                                               Text="100 %"
+                                               Foreground="{DynamicResource DsMuted}"
+                                               FontSize="10.5"
+                                               Margin="0,0,0,8" />
+                                    <TextBlock Text="{loc:Loc Taskbar_AccentColor}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <WrapPanel x:Name="TaskbarColorPanel" Margin="0,0,0,10" />
+                                    <TextBlock Text="{loc:Loc Taskbar_Opacity}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <ComboBox x:Name="TaskbarOpacityCombo"
+                                              Style="{StaticResource Ds.Input.Combo}"
+                                              Margin="0,0,0,8"
+                                              SelectionChanged="TaskbarOpacityCombo_SelectionChanged">
+                                        <ComboBoxItem Content="50 %" />
+                                        <ComboBoxItem Content="70 %" />
+                                        <ComboBoxItem Content="85 %" />
+                                        <ComboBoxItem Content="100 %" />
+                                    </ComboBox>
+                                </StackPanel>
                             </Border>
 
                             <!-- Onglet Zone de notification -->
@@ -413,19 +490,20 @@
                                                FontSize="10.5" />
                                     <TextBlock Text="{loc:Loc Taskbar_SystemButtons}"
                                                Style="{StaticResource Ds.Text.Label}" />
-                                    <WrapPanel Margin="0,0,0,8">
+                                    <StackPanel Margin="0,0,0,8">
                                         <CheckBox x:Name="TaskbarShowWindowsButtonCheck"
                                                   Content="{loc:Loc Taskbar_ShowWindowsButton}"
                                                   Style="{StaticResource Ds.Input.Check}"
-                                                  Margin="0,0,6,0"
+                                                  Margin="0,0,0,4"
                                                   Checked="TaskbarShowWindowsButtonCheck_Changed"
                                                   Unchecked="TaskbarShowWindowsButtonCheck_Changed" />
                                         <CheckBox x:Name="TaskbarShowTaskViewCheck"
                                                   Content="{loc:Loc Taskbar_ShowTaskViewButton}"
                                                   Style="{StaticResource Ds.Input.Check}"
+                                                  Margin="0,0,0,4"
                                                   Checked="TaskbarShowTaskViewCheck_Changed"
                                                   Unchecked="TaskbarShowTaskViewCheck_Changed" />
-                                    </WrapPanel>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -436,59 +514,49 @@
                                     BorderThickness="0"
                                     BorderBrush="Transparent"
                                     Background="Transparent">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                        <TextBlock Text="{loc:Loc Taskbar_Alignment}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <ComboBox x:Name="TaskbarAlignmentCombo"
-                                                  Style="{StaticResource Ds.Input.Combo}"
-                                                  Margin="0,0,0,8"
-                                                  SelectionChanged="TaskbarAlignmentCombo_SelectionChanged">
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignLeft}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignCenter}" />
-                                            <ComboBoxItem Content="{loc:Loc Taskbar_AlignCustom}" />
-                                        </ComboBox>
-                                        <TextBlock Text="{loc:Loc Taskbar_CustomHint}"
-                                                   TextWrapping="Wrap"
-                                                   Margin="0,0,0,8"
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc Taskbar_Alignment}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <ComboBox x:Name="TaskbarAlignmentCombo"
+                                              Style="{StaticResource Ds.Input.Combo}"
+                                              Margin="0,0,0,8"
+                                              SelectionChanged="TaskbarAlignmentCombo_SelectionChanged">
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_AlignLeft}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_AlignCenter}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_AlignCustom}" />
+                                    </ComboBox>
+                                    <TextBlock Text="{loc:Loc Taskbar_CustomHint}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,8"
+                                               Foreground="{DynamicResource DsMuted}"
+                                               FontSize="10.5" />
+                                    <TextBlock Text="{loc:Loc Taskbar_IconSpacing}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <Slider x:Name="TaskbarIconSpacingSlider"
+                                            Style="{StaticResource Ds.Input.Slider}"
+                                            Minimum="0" Maximum="32" TickFrequency="1"
+                                            IsSnapToTickEnabled="True"
+                                            ValueChanged="TaskbarIconSpacingSlider_ValueChanged" />
+                                    <TextBlock x:Name="TaskbarIconSpacingValue"
+                                               Text="8 DIP"
+                                               Foreground="{DynamicResource DsMuted}"
+                                               FontSize="10.5"
+                                               Margin="0,0,0,8" />
+                                    <TextBlock Text="{loc:Loc Taskbar_PinnedHeading}"
+                                               Style="{StaticResource Ds.Text.Label}" />
+                                    <StackPanel x:Name="TaskbarPinnedPanel" Margin="0,0,0,8" />
+                                    <StackPanel Margin="0,0,0,4">
+                                        <Button Content="{loc:Loc Taskbar_AddPinned}"
+                                                Click="AddTaskbarPinned_Click"
+                                                Style="{StaticResource Ds.Button.Secondary}"
+                                                Padding="12,8" />
+                                        <TextBlock x:Name="TaskbarPinnedStatus"
                                                    Foreground="{DynamicResource DsMuted}"
-                                                   FontSize="10.5" />
-                                        <TextBlock Text="{loc:Loc Taskbar_IconSpacing}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <Slider x:Name="TaskbarIconSpacingSlider"
-                                                Style="{StaticResource Ds.Input.Slider}"
-                                                Minimum="0" Maximum="32" TickFrequency="1"
-                                                IsSnapToTickEnabled="True"
-                                                ValueChanged="TaskbarIconSpacingSlider_ValueChanged" />
-                                        <TextBlock x:Name="TaskbarIconSpacingValue"
-                                                   Text="8 DIP"
-                                                   Foreground="{DynamicResource DsMuted}"
-                                                   FontSize="10.5"
-                                                   Margin="0,0,0,8" />
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,8,0,0"
+                                                   FontSize="12" />
                                     </StackPanel>
-
-                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                                        <TextBlock Text="{loc:Loc Taskbar_PinnedHeading}"
-                                                   Style="{StaticResource Ds.Text.Label}" />
-                                        <StackPanel x:Name="TaskbarPinnedPanel" Margin="0,0,0,8" />
-                                        <WrapPanel Margin="0,0,0,4">
-                                            <Button Content="{loc:Loc Taskbar_AddPinned}"
-                                                    Click="AddTaskbarPinned_Click"
-                                                    Style="{StaticResource Ds.Button.Secondary}"
-                                                    Padding="12,8" />
-                                            <TextBlock x:Name="TaskbarPinnedStatus"
-                                                       Foreground="{DynamicResource DsMuted}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="10,0,0,0"
-                                                       FontSize="12" />
-                                        </WrapPanel>
-                                    </StackPanel>
-                                </Grid>
+                                </StackPanel>
                             </Border>
 
                             <!-- Notes finales -->

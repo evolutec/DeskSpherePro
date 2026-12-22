@@ -130,6 +130,12 @@ public sealed class TaskbarHost : IDisposable
         return entry?.ShownRectPx;
     }
 
+    /// <summary>Retourne les rectangles de tous les moniteurs détectés.</summary>
+    public IReadOnlyList<PixelRect> GetMonitorRects()
+    {
+        return EnumMonitors().Select(m => m.Rect).ToList();
+    }
+
     /// <summary>Retourne tous les rectangles réservés par les barres custom actives, avec leur moniteur.</summary>
     public IReadOnlyList<(PixelRect Monitor, PixelRect Reserved)> GetAllReservedRects()
     {

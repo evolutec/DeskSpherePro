@@ -25,8 +25,6 @@ public partial class DesktopPreviewControl : UserControl
     public event EventHandler? TaskbarClicked;
     public event EventHandler? NotificationsClicked;
 
-    /// <summary>L'utilisateur a déplacé une icône de bureau dans l'apercu (DIP 96).</summary>
-    public event Action<PreviewIconEntry, double, double>? DesktopIconMoved;
     /// <summary>Ordre final de la barre (tous les jetons, y compris système) après réordonnancement.</summary>
     public event Action<IReadOnlyList<string>>? TaskbarOrderChanged;
     /// <summary>Position absolue (axe de la barre, sécurité Y=0) après déplacement en alignment Custom.</summary>
@@ -312,13 +310,7 @@ public partial class DesktopPreviewControl : UserControl
         double startX = _iconDragStartX;
         double startY = _iconDragStartY;
 
-        if (!cancel && _iconDragMoved && entry is not null)
-        {
-            double x = Canvas.GetLeft(tile) + TileIconOffsetX;
-            double y = Canvas.GetTop(tile) + TileIconOffsetY;
-            DesktopIconMoved?.Invoke(entry, x, y);
-        }
-        else
+        if (cancel || entry is null || !_iconDragMoved)
         {
             Canvas.SetLeft(tile, startX);
             Canvas.SetTop(tile, startY);
@@ -676,6 +668,8 @@ public partial class DesktopPreviewControl : UserControl
         if (isVertical)
         {
             PreviewTaskbarBorder.Width = thickness;
+            PreviewTaskbarBorder.MinWidth = thickness;
+            PreviewTaskbarBorder.MaxWidth = thickness;
             PreviewTaskbarBorder.Height = barLength;
             PreviewTaskbarBorder.HorizontalAlignment = settings.Position == TaskbarPosition.Left
                 ? HorizontalAlignment.Left
@@ -687,6 +681,8 @@ public partial class DesktopPreviewControl : UserControl
         else
         {
             PreviewTaskbarBorder.Height = thickness;
+            PreviewTaskbarBorder.MinHeight = thickness;
+            PreviewTaskbarBorder.MaxHeight = thickness;
             PreviewTaskbarBorder.Width = barLength;
             PreviewTaskbarBorder.VerticalAlignment = settings.Position == TaskbarPosition.Top
                 ? VerticalAlignment.Top
@@ -695,6 +691,8 @@ public partial class DesktopPreviewControl : UserControl
                 ? HorizontalAlignment.Stretch
                 : HorizontalAlignment.Center;
         }
+
+        PreviewTaskbarBorder.ClipToBounds = true;
 
         double radius = TaskbarGeometry.GetCornerRadiusDip(settings.Shape, thickness);
         PreviewTaskbarBorder.CornerRadius = new CornerRadius(radius);

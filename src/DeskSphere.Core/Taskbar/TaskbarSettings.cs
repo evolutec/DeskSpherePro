@@ -137,6 +137,76 @@ public sealed class TaskbarSettings
     public string? ProfileSlug { get; set; }
 
     public static TaskbarSettings Default() => new();
+
+    /// <summary>Crée une copie profonde de ces réglages.</summary>
+    public TaskbarSettings Clone()
+    {
+        var clone = new TaskbarSettings
+        {
+            Enabled = Enabled,
+            AutoHide = AutoHide,
+            NativeTaskbar = NativeTaskbar,
+            Alignment = Alignment,
+            ShowWindowsButton = ShowWindowsButton,
+            Position = Position,
+            Shape = Shape,
+            OpacityPercent = OpacityPercent,
+            ColorHex = ColorHex,
+            ThicknessDip = ThicknessDip,
+            HeightDip = HeightDip,
+            LengthPercent = LengthPercent,
+            IconSpacingDip = IconSpacingDip,
+            ProfileSlug = ProfileSlug,
+        };
+        clone.PinnedApps = new List<PinnedTaskbarApp>(PinnedApps.Select(p => new PinnedTaskbarApp
+        {
+            Path = p.Path,
+            TargetPath = p.TargetPath,
+            DisplayName = p.DisplayName,
+        }));
+        clone.IconOrder = new List<string>(IconOrder);
+        clone.IconPlacements = new List<IconPlacement>(IconPlacements.Select(ip => new IconPlacement
+        {
+            Token = ip.Token,
+            X = ip.X,
+            Y = ip.Y,
+        }));
+        return clone;
+    }
+
+    /// <summary>Copie toutes les valeurs de <paramref name="source"/> vers cette instance (copie profonde des listes).</summary>
+    public void CopyFrom(TaskbarSettings source)
+    {
+        if (source is null) return;
+        Enabled = source.Enabled;
+        AutoHide = source.AutoHide;
+        NativeTaskbar = source.NativeTaskbar;
+        Alignment = source.Alignment;
+        ShowWindowsButton = source.ShowWindowsButton;
+        Position = source.Position;
+        Shape = source.Shape;
+        OpacityPercent = source.OpacityPercent;
+        ColorHex = source.ColorHex;
+        ThicknessDip = source.ThicknessDip;
+        HeightDip = source.HeightDip;
+        LengthPercent = source.LengthPercent;
+        IconSpacingDip = source.IconSpacingDip;
+        ProfileSlug = source.ProfileSlug;
+
+        PinnedApps = new List<PinnedTaskbarApp>(source.PinnedApps.Select(p => new PinnedTaskbarApp
+        {
+            Path = p.Path,
+            TargetPath = p.TargetPath,
+            DisplayName = p.DisplayName,
+        }));
+        IconOrder = new List<string>(source.IconOrder);
+        IconPlacements = new List<IconPlacement>(source.IconPlacements.Select(ip => new IconPlacement
+        {
+            Token = ip.Token,
+            X = ip.X,
+            Y = ip.Y,
+        }));
+    }
 }
 
 /// <summary>Lecture/écriture JSON des <see cref="TaskbarSettings"/> (écriture via fichier temporaire + remplacement).</summary>

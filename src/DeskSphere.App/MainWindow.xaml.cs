@@ -69,8 +69,6 @@ public partial class MainWindow : Window
     private AddToProfilePipeServer? _addToProfileServer;
     private readonly DispatcherTimer _vdSyncTimer;
     private readonly DispatcherTimer _layoutCaptureTimer;
-    private readonly DispatcherTimer _previewLiveTimer;
-    private string? _lastPreviewLiveKey;
     private WindowState _lastWindowState = WindowState.Normal;
     // État capture continue (voir ContinuousLayoutCapture_Tick)
     private string? _contCaptureActiveId;
@@ -166,15 +164,6 @@ public partial class MainWindow : Window
         DesktopPreview.NotificationsClicked += (_, _) => OpenDesktopSettingsPanel(DesktopSettingsPanel.ViewMode.Notifications);
         DesktopSettingsOverlay.CloseRequested += (_, _) => CloseDesktopSettingsPanel();
 
-        // Glisser-déposer dans l'apercu : le déplacement est répercuté en direct
-        // sur le bureau virtuel / la barre réelle du profil affiché (profil actif).
-        DesktopPreview.DesktopIconMoved += (entry, x, y) =>
-        {
-            if (!IsPreviewShowingActiveProfile()) return;
-            string name = entry.SourceName ?? entry.Name;
-            if (_icons.MoveIconLive(name, x, y))
-                Dispatcher.BeginInvoke(new Action(RefreshDesktopPreview), DispatcherPriority.Background);
-        };
         DesktopPreview.TaskbarOrderChanged += order =>
         {
             if (!IsPreviewShowingActiveProfile()) return;
@@ -289,15 +278,6 @@ public partial class MainWindow : Window
         _layoutCaptureTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _layoutCaptureTimer.Tick += ContinuousLayoutCapture_Tick;
         _layoutCaptureTimer.Start();
-
-        // L'aperçu suit le bureau réel : si l'utilisateur déplace une icône
-        // (ou si « Réorganiser automatiquement » réorganise), l'aperçu est
-        // rafraîchi quand la disposition change, sans relecture inutile sinon.
-        // 500 ms : imperceptible à l'usage, mais nettement plus « live » qu'une
-        // seconde, au coût d'un snapshot Win32 déjà réalisé ailleurs.
-        _previewLiveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _previewLiveTimer.Tick += PreviewLiveRefresh_Tick;
-        _previewLiveTimer.Start();
 
         try
         {
@@ -1096,47 +1076,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PreviewLiveRefresh_Tick(object? sender, EventArgs e)
-    {
-        try
-        {
-            if (_selected is null || DesktopPreview is null || !DesktopPreview.IsLoaded || !IsVisible)
-            {
-                _lastPreviewLiveKey = null;
-                return;
-            }
-            if (_isSettingsOpen || _isStateOpen || _isProfileOpen)
-            {
-                _lastPreviewLiveKey = null;
-                return;
-            }
-            if (DesktopPreview.IsIconDragging || DesktopPreview.IsTaskbarDragging)
-            {
-                // Ne pas reconstruire l'apercu pendant un glissement : l'UI doit rester stable.
-                _lastPreviewLiveKey = null;
-                return;
-            }
-            if (ActiveProfileId() != _selected.Id)
-            {
-                _lastPreviewLiveKey = null;
-                return;
-            }
-            if (_orchestrator.IsLayoutSettling) return;
 
-            var snap = _icons.SnapshotAuto();
-            if (snap.Count == 0) return;
-
-            var icons = BuildLivePreviewIcons(snap);
-            string key = string.Join(";", icons.Select(i => $"{i.Name}@{i.X:0.#},{i.Y:0.#}"));
-            if (key == _lastPreviewLiveKey) return;
-            _lastPreviewLiveKey = key;
-            RenderPreviewIcons(icons);
-        }
-        catch (Exception ex)
-        {
-            FileLog.Write("icons", $"Rafraîchissement aperçu icônes : {ex.Message}");
-        }
-    }
 
     private void SnapshotIcons_Click(object sender, RoutedEventArgs e) => SnapshotIconsForCurrentSelection();
 
@@ -1425,7 +1365,35 @@ public partial class MainWindow : Window
         return iconPath is not null ? ExtractIconImage(iconPath) : null;
     }
 
-    private List<PreviewIconEntry> BuildLivePreviewIcons(IReadOnlyList<IconLayoutItem> live)
+    /// <summary>Calcule les zones réservées théoriques de la barre des tâches pour un ensemble de réglages donnés,
+    /// à partir des moniteurs détectés. Utilisée pour l'anti-collision dans l'aperçu quand le panel d'édition est ouvert.</summary>
+    private IReadOnlyList<(PixelRect Moniteur, PixelRect Réservé)> CalculerZonesRéservéesThéoriques(TaskbarSettings settings)
+    {
+        // Marge supplémentaire entre la barre et les icônes, pour éviter qu'elles ne se touchent.
+        const int MarginPx = 12;
+
+        var monitorRects = _taskbarHost.GetMonitorRects();
+        var reserved = new List<(PixelRect Moniteur, PixelRect Réservé)>(monitorRects.Count);
+        int thicknessPx = Math.Max(1, (int)Math.Round(settings.EffectiveHeightDip));
+        foreach (var m in monitorRects)
+        {
+            var bar = TaskbarGeometry.ComputeBarRect(m, settings.Position, thicknessPx, settings.LengthPercent);
+            // Inflater la zone réservée vers l'extérieur de l'écran afin d'écarter les icônes de la barre.
+            PixelRect marge = settings.Position switch
+            {
+                TaskbarPosition.Bottom => bar with { Bottom = bar.Bottom + MarginPx },
+                TaskbarPosition.Top => bar with { Top = bar.Top - MarginPx },
+                TaskbarPosition.Left => bar with { Left = bar.Left - MarginPx },
+                TaskbarPosition.Right => bar with { Right = bar.Right + MarginPx },
+                _ => bar,
+            };
+            reserved.Add((m, marge));
+        }
+        return reserved;
+    }
+
+    private List<PreviewIconEntry> BuildLivePreviewIcons(IReadOnlyList<IconLayoutItem> live,
+        IReadOnlyList<(PixelRect Moniteur, PixelRect Réservé)>? reservedByMonitorOverride = null)
     {
         var result = new List<PreviewIconEntry>();
         var profile = _selected;
@@ -1437,8 +1405,8 @@ public partial class MainWindow : Window
         if (primaryDevice is null) return result;
         string primaryMonitorId = IconLayoutCoordinates.MonitorPrefix + primaryDevice;
 
-        // Zones réservées par les taskbars custom sur chaque moniteur (pixels physiques).
-        var reservedByMonitor = _taskbarHost.GetAllReservedRects();
+        // Zones réservées : zones théoriques du panel (clone) si fourni, sinon zones réelles du bureau.
+        var reservedByMonitor = reservedByMonitorOverride ?? _taskbarHost.GetAllReservedRects();
 
         // Source de vérité : positions SQLite du profil (déjà corrigées par
         // AssurerPositionIcône et AppliquerRésolutionCollision). On ne fait pas
@@ -1507,12 +1475,13 @@ public partial class MainWindow : Window
         return result;
     }
 
-    private List<PreviewIconEntry> BuildSavedPreviewIcons(string profileId)
+    private List<PreviewIconEntry> BuildSavedPreviewIcons(string profileId,
+        IReadOnlyList<(PixelRect Moniteur, PixelRect Réservé)>? reservedByMonitorOverride = null)
     {
         var result = new List<PreviewIconEntry>();
 
-        // Zones réservées par les taskbars custom sur chaque moniteur (pixels physiques).
-        var reservedByMonitor = _taskbarHost.GetAllReservedRects();
+        // Zones réservées : zones théoriques du panel (clone) si fourni, sinon zones réelles du bureau.
+        var reservedByMonitor = reservedByMonitorOverride ?? _taskbarHost.GetAllReservedRects();
 
         // Source de vérité : positions SQLite du profil (déjà corrigées par
         // AssurerPositionIcône et AppliquerRésolutionCollision).
@@ -1727,14 +1696,81 @@ public partial class MainWindow : Window
             // Le bureau affiché est celui du profil actif : on lit les positions
             // réelles (ordre + coordonnées) plutôt que le layout sauvegardé,
             // qui peut être obsolète ou partiellement corrompu.
-            visibleIcons = BuildLivePreviewIcons(_icons.SnapshotAuto());
+            var reservedTheorique = _isDesktopSettingsOpen && DesktopSettingsOverlay.PendingTaskbarSettings is { } pendingTs
+                ? CalculerZonesRéservéesThéoriques(pendingTs)
+                : null;
+            visibleIcons = BuildLivePreviewIcons(_icons.SnapshotAuto(), reservedTheorique);
         }
         else
         {
-            visibleIcons = BuildSavedPreviewIcons(_selected.Id);
+            var reservedTheorique = _isDesktopSettingsOpen && DesktopSettingsOverlay.PendingTaskbarSettings is { } pendingTs
+                ? CalculerZonesRéservéesThéoriques(pendingTs)
+                : null;
+            visibleIcons = BuildSavedPreviewIcons(_selected.Id, reservedTheorique);
         }
 
-        RenderPreviewIcons(visibleIcons);
+        // Quand le panneau Icons est ouvert, appliquer la visibilité en attente
+        // (modifiée dans le panel, pas encore appliquée) à l'aperçu :
+        // - retire les icônes masquées en attente
+        // - ajoute les icônes nouvellement visibles avec anti-collision
+        var panelVisibility = DesktopSettingsOverlay.PendingIconVisibility;
+        if (panelVisibility is not null)
+        {
+            visibleIcons = visibleIcons
+                .Where(i => !panelVisibility.TryGetValue(i.Name, out var v) || v)
+                .ToList();
+
+            var nouvelles = panelVisibility
+                .Where(kvp => kvp.Value && !visibleIcons.Any(i => string.Equals(i.Name, kvp.Key, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            if (nouvelles.Any())
+            {
+                var reservedByMonitor = _taskbarHost.GetAllReservedRects();
+                var previewTaskbarSettings = _isDesktopSettingsOpen && DesktopSettingsOverlay.PendingTaskbarSettings is { } pendingTs
+                    ? pendingTs
+                    : _taskbarSettings;
+                var espacement = previewTaskbarSettings?.IconSpacingDip ?? 8.0;
+                int tailleCellule = 48 + (int)Math.Max(0.0, espacement);
+
+                // Items existants avec positions (DIP -> pixels physiques approx. Dpi=96)
+                var itemsExistants = new List<IconLayoutItem>();
+                foreach (var ic in visibleIcons.Where(i => i.X.HasValue && i.Y.HasValue))
+                {
+                    itemsExistants.Add(new IconLayoutItem(
+                        ic.Name, "monitor:primary", 96, (int)Math.Round(ic.X.Value), (int)Math.Round(ic.Y.Value)));
+                }
+
+                int fluxX = 100;
+                int fluxY = 100;
+                foreach (var kvp in nouvelles)
+                {
+                    var catalog = FindCatalogItem(kvp.Key);
+                    if (catalog is null) continue;
+
+                    var positionLibre = _gestionnaireCollision.TrouverPositionLibre(
+                        fluxX, fluxY, tailleCellule, itemsExistants, reservedByMonitor);
+
+                    ImageSource? icon = ExtractCatalogIcon(catalog, _selected!.Slug);
+                    visibleIcons.Add(new PreviewIconEntry(
+                        kvp.Key, icon, positionLibre.X, positionLibre.Y, ExactPosition: true, SourceName: kvp.Key));
+
+                    itemsExistants.Add(new IconLayoutItem(
+                        kvp.Key, "monitor:primary", 96, positionLibre.X, positionLibre.Y));
+
+                    fluxX = positionLibre.X + 80;
+                    fluxY = positionLibre.Y;
+                }
+            }
+
+            RenderPreviewIcons(visibleIcons);
+            UpdateApplyPreviewButtonVisibility();
+        }
+        else
+        {
+            RenderPreviewIcons(visibleIcons);
+            UpdateApplyPreviewButtonVisibility();
+        }
     }
 
     private bool IsPreviewShowingActiveProfile() =>
@@ -1745,7 +1781,15 @@ public partial class MainWindow : Window
     {
         if (DesktopPreview is null) return;
         bool active = IsPreviewShowingActiveProfile();
-        DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, _taskbarSettings, ExtractIconImage,
+
+        // Quand le panneau d'édition est ouvert, utiliser ses réglages en attente
+        // (clone) pour l'aperçu : l'utilisateur voit immédiatement ses modifs
+        // de position/forme/etc. sans qu'elles soient appliquées au bureau réel.
+        var settings = _isDesktopSettingsOpen && DesktopSettingsOverlay.PendingTaskbarSettings is { } pending
+            ? pending
+            : _taskbarSettings;
+
+        DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, settings, ExtractIconImage,
             () => _taskbarHost.PrimaryWindow?.GetTrayPreviewIcons() ?? Array.Empty<CustomTaskbarWindow.TrayPreviewIcon>(),
             allowIconDrag: active,
             allowTaskbarDrag: active);
@@ -1828,11 +1872,16 @@ public partial class MainWindow : Window
             settings =>
             {
                 var oldPosition = _taskbarSettings.Position;
-                _taskbarSettings = settings;
-                _taskbarHost.Apply(settings);
+                // settings est le clone du panneau : recopier ses valeurs dans les
+                // réglages actifs (objet distinct) afin que le timer de synchro VD
+                // (_taskbarHost.Apply(_activeTaskbarSettings)) n'applique pas l'état
+                // intermédiaire du panneau en dehors du clic sur « Appliquer ».
+                _activeTaskbarSettings.CopyFrom(settings);
+                _taskbarSettings = _activeTaskbarSettings;
+                _taskbarHost.Apply(_activeTaskbarSettings);
                 // Le panneau doit afficher la position réellement appliquée
                 // (il peut avoir été reconfiguré avec un objet différent).
-                DesktopSettingsOverlay.SyncTaskbarSettings(settings);
+                DesktopSettingsOverlay.SyncTaskbarSettings(_activeTaskbarSettings);
 
                 // Rafraîchir l'aperçu de façon différée sur le thread UI : la sélection
                 // qui a déclenché cet événement est encore en cours de traitement. Appeler
@@ -1877,6 +1926,19 @@ public partial class MainWindow : Window
         DesktopSettingsOverlay.SaveAllSettings();
         _isDesktopSettingsOpen = false;
         CloseDesktopSettingsPanelLayout();
+        UpdateApplyPreviewButtonVisibility();
+    }
+
+    private void ApplyPreviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        DesktopSettingsOverlay.ApplyPendingChanges();
+        UpdateApplyPreviewButtonVisibility();
+    }
+
+    private void UpdateApplyPreviewButtonVisibility()
+    {
+        bool show = _isDesktopSettingsOpen && DesktopSettingsOverlay.HasPendingChanges;
+        ApplyPreviewButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Ouvre le panneau latéral droit : aperçu 2/3, panneau 1/3, coulissement depuis la droite.</summary>
@@ -2060,8 +2122,9 @@ public partial class MainWindow : Window
 
         // Le panneau, s'il est ouvert sur le profil actif, doit suivre le
         // changement de profil (sinon son sélecteur resterait sur l'ancienne
-        // position/taille).
-        if (_isDesktopSettingsOpen &&
+        // position/taille). On ne synchro pas les réglages si le panneau est
+        // ouvert : il édite un clone, et les modifs ne reviennent que via « Appliquer ».
+        if (!_isDesktopSettingsOpen &&
             string.Equals(_selected?.Slug, _activeTaskbarSlug, StringComparison.Ordinal))
         {
             DesktopSettingsOverlay.SyncTaskbarSettings(_activeTaskbarSettings);
@@ -2642,7 +2705,6 @@ public partial class MainWindow : Window
         FileLog.Write("window", "OnClosed appelé — arrêt des timers et des ressources");
         _vdSyncTimer.Stop();
         _layoutCaptureTimer.Stop();
-        _previewLiveTimer.Stop();
         _tray.Dispose();
         _virtualDesktops.Dispose();
         _store.Dispose();

@@ -46,6 +46,7 @@ public partial class DesktopSettingsPanel : UserControl
     private Action<TaskbarSettings> _onSettingsChanged = null!;
     private bool _isLoading;
     private bool _initializing;
+    private bool _hasPendingChanges;
 
     // ==================== Notifications ====================
     private NotificationSettings _notificationSettings = null!;
@@ -74,10 +75,13 @@ public partial class DesktopSettingsPanel : UserControl
         _iconVisibility = iconVisibility;
         _folders = folders;
         _iconExtractor = iconExtractor;
-        _taskbarSettings = taskbarSettings;
+        _taskbarSettings = taskbarSettings.Clone();
         _onSettingsChanged = onSettingsChanged;
         _notificationSettings = notificationSettings ?? NotificationSettings.Default();
         _onNotificationSettingsChanged = onNotificationSettingsChanged;
+
+        _hasPendingChanges = false;
+        UpdateTaskbarPositionButtonVisuals();
 
         SetView(_currentView);
     }
@@ -147,11 +151,7 @@ public partial class DesktopSettingsPanel : UserControl
         _initializing = true;
         try
         {
-            if (TaskbarPositionCombo.SelectedIndex != (int)settings.Position)
-            {
-                TaskbarPositionCombo.SelectedIndex = (int)settings.Position;
-                FileLog.Write("taskbar", $"Sync panneau: position combo -> {settings.Position}");
-            }
+            UpdateTaskbarPositionButtonVisuals();
         }
         finally
         {
@@ -241,8 +241,8 @@ public partial class DesktopSettingsPanel : UserControl
     private void ApplyWallpaperPath(string path)
     {
         _profile.WallpaperPath = path;
-        // Sauvegarde différée : effectuée à la fermeture du panneau (SaveAllSettings).
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void WallpaperOptions_Click(object sender, RoutedEventArgs e)
@@ -281,8 +281,8 @@ public partial class DesktopSettingsPanel : UserControl
                     if (string.Equals(_profile.WallpaperPath, item.FullPath, StringComparison.OrdinalIgnoreCase))
                     {
                         _profile.WallpaperPath = null;
-                        _mainWindow.SaveProfile(_profile);
                         _mainWindow.RefreshDesktopPreview();
+                        MarkPending();
                     }
                     RefreshWallpaperCatalog();
                 }
@@ -297,9 +297,41 @@ public partial class DesktopSettingsPanel : UserControl
         }
     }
 
+    public bool HasPendingChanges => _hasPendingChanges;
+
+    /// <summary>Applique les modifications en attente au profil et les persiste en base de données.</summary>
+    public void ApplyPendingChanges()
+    {
+        ApplyChanges();
+    }
+
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
         CloseRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void MarkPending()
+    {
+        _hasPendingChanges = true;
+    }
+
+    /// <summary>Applique les modifications en attente au profil et les persiste en base de données.</summary>
+    private void ApplyChanges()
+    {
+        // Persister tout (profil/fond d'écran, visibilité icônes, barre des tâches JSON, notifications JSON).
+        SaveAllSettings();
+
+        // Appliquer le fond d'écran au bureau réel (tous les moniteurs).
+        if (!string.IsNullOrWhiteSpace(_profile.WallpaperPath))
+            WallpaperService.SetForAllMonitors(_profile.WallpaperPath);
+
+        // Appliquer la barre des tâches en direct (fenêtres AppBar, résolution de collision).
+        _onSettingsChanged?.Invoke(_taskbarSettings);
+
+        // Rafraîchir l'aperçu.
+        _mainWindow.RefreshDesktopPreview();
+
+        _hasPendingChanges = false;
     }
 
     // ==================== Icônes ====================
@@ -455,14 +487,10 @@ public partial class DesktopSettingsPanel : UserControl
         if (_initializing) return;
         if (e.PropertyName == nameof(IconCatalogViewModel.Visible) && sender is IconCatalogViewModel vm)
         {
-            // Persister immédiatement la visibilité de cette icône (sans toucher aux positions).
-            _store.SetIconVisibility(_profile.Id, vm.ItemKey, vm.Visible);
-
-            // Mettre à jour le bureau virtuel réel en direct (si c'est le profil actif).
-            _mainWindow.SetIconVisibilityLive(vm.ItemKey, vm.Visible);
-
-            // Rafraîchir l'aperçu en direct.
+            // Rafraîchir l'aperçu seulement. La persistance et l'application en direct
+            // sont différées au clic sur Appliquer.
             _mainWindow.RefreshDesktopPreview();
+            MarkPending();
         }
     }
 
@@ -504,6 +532,7 @@ public partial class DesktopSettingsPanel : UserControl
         _notificationSettings.Enabled = NotificationsEnabledCheck.IsChecked == true;
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void NotificationsSoundCheck_Changed(object sender, RoutedEventArgs e)
@@ -512,6 +541,7 @@ public partial class DesktopSettingsPanel : UserControl
         _notificationSettings.Sound = NotificationsSoundCheck.IsChecked == true;
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void NotificationsBannersCheck_Changed(object sender, RoutedEventArgs e)
@@ -520,6 +550,7 @@ public partial class DesktopSettingsPanel : UserControl
         _notificationSettings.Banners = NotificationsBannersCheck.IsChecked == true;
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void NotificationsPositionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -528,6 +559,7 @@ public partial class DesktopSettingsPanel : UserControl
         _notificationSettings.Position = (NotificationPosition)NotificationsPositionCombo.SelectedIndex;
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void NotificationsMaxCountCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -539,6 +571,7 @@ public partial class DesktopSettingsPanel : UserControl
         };
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void NotificationsDurationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -550,6 +583,7 @@ public partial class DesktopSettingsPanel : UserControl
         };
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void NotificationsOpacityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -561,6 +595,7 @@ public partial class DesktopSettingsPanel : UserControl
         };
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void NotificationsAnimationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -569,23 +604,46 @@ public partial class DesktopSettingsPanel : UserControl
         _notificationSettings.Animation = (NotificationAnimation)NotificationsAnimationCombo.SelectedIndex;
         _onNotificationSettingsChanged?.Invoke(_notificationSettings);
         _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
+    /// <summary>Visibilité des icônes en attente (vue Icons uniquement), reflétant les VM du catalogue.
+    /// Clé = SnapshotName (clé des layouts, identique à PreviewIconEntry.Name).
+    /// Null lorsque le panneau n'est pas en vue Icons.</summary>
+    public IReadOnlyDictionary<string, bool>? PendingIconVisibility
+    {
+        get
+        {
+            if (_currentView != ViewMode.Icons) return null;
+            var dict = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var vm in _iconVMs)
+                dict[vm.SnapshotName] = vm.Visible;
+            return dict;
+        }
+    }
+
+    /// <summary>Réglages de la barre en cours d'édition (clone), utilisés pour l'aperçu en direct.
+    /// Retourne le clone créé à l'ouverture du panneau ; null avant Configure().</summary>
+    public TaskbarSettings? PendingTaskbarSettings => _taskbarSettings;
+
     /// <summary>Sauvegarde persistante de toutes les modifications effectuées dans le panneau.
-    /// Appelée à la fermeture du panneau (MainWindow.CloseDesktopSettingsPanel).</summary>
+    /// Appelée à la fermeture du panneau (MainWindow.CloseDesktopSettingsPanel) et au clic sur Appliquer.</summary>
     public void SaveAllSettings()
     {
         // Fond d'écran : sauvegarde le profil (inclut WallpaperPath).
         _mainWindow.SaveProfile(_profile);
 
-        // Icônes : la visibilité est persistée immédiatement à chaque toggle
-        // (IconVm_PropertyChanged). Rien à faire ici à la fermeture.
+        // Icônes : persister la visibilité de toutes les icônes du catalogue (en attente d'Appliquer).
+        foreach (var vm in _iconVMs)
+            _store.SetIconVisibility(_profile.Id, vm.ItemKey, vm.Visible);
 
         // Barre des tâches : persistance JSON.
         TaskbarSettingsStore.Save(_taskbarSettings);
 
         // Notifications : persistance JSON.
         NotificationSettingsStore.Save(_notificationSettings);
+
+        _hasPendingChanges = false;
     }
 
     // ==================== Barre des tâches ====================
@@ -598,15 +656,14 @@ public partial class DesktopSettingsPanel : UserControl
         {
             TaskbarEnabledCheck.IsChecked = _taskbarSettings.Enabled;
             TaskbarAutoHideCheck.IsChecked = _taskbarSettings.AutoHide;
-            TaskbarPositionCombo.SelectedIndex = (int)_taskbarSettings.Position;
             TaskbarShapeCombo.SelectedIndex = (int)_taskbarSettings.Shape;
             TaskbarOpacityCombo.SelectedIndex = NearestOpacityIndex(_taskbarSettings.OpacityPercent);
             TaskbarAlignmentCombo.SelectedIndex = (int)_taskbarSettings.Alignment;
-            TaskbarThicknessCombo.SelectedIndex = NearestThicknessIndex(_taskbarSettings.ThicknessDip);
             TaskbarShowOnAllMonitorsCheck.IsChecked = _taskbarSettings.ShowOnAllMonitors;
             TaskbarShowWindowsButtonCheck.IsChecked = _taskbarSettings.ShowWindowsButton;
             TaskbarShowTaskViewCheck.IsChecked = _taskbarSettings.ShowTaskViewButton;
-            TaskbarLengthCombo.SelectedIndex = NearestLengthIndex(_taskbarSettings.LengthPercent);
+            TaskbarLengthSlider.Value = _taskbarSettings.LengthPercent;
+            TaskbarLengthValue.Text = $"{_taskbarSettings.LengthPercent} %";
             TaskbarNativeCombo.SelectedIndex = (int)_taskbarSettings.NativeTaskbar;
             BuildTaskbarColorButtons();
             RefreshTaskbarPinnedList();
@@ -614,6 +671,8 @@ public partial class DesktopSettingsPanel : UserControl
             if (TaskbarIconSpacingSlider is not null)
                 TaskbarIconSpacingSlider.Value = _taskbarSettings.IconSpacingDip;
             TaskbarIconSpacingValue.Text = $"{_taskbarSettings.IconSpacingDip:0} DIP";
+            UpdateTaskbarPositionButtonVisuals();
+            UpdateTaskbarThicknessButtonVisuals();
         }
         finally
         {
@@ -648,7 +707,8 @@ public partial class DesktopSettingsPanel : UserControl
         if (sender is not Button btn || btn.Tag is not string hex) return;
         _taskbarSettings.ColorHex = hex;
         UpdateTaskbarColorSelection();
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void UpdateTaskbarColorSelection()
@@ -743,7 +803,8 @@ public partial class DesktopSettingsPanel : UserControl
         {
             _taskbarSettings.PinnedApps.Remove(app);
             RefreshTaskbarPinnedList();
-            _onSettingsChanged?.Invoke(_taskbarSettings);
+            _mainWindow.RefreshDesktopPreview();
+        MarkPending();
         }
     }
 
@@ -751,61 +812,113 @@ public partial class DesktopSettingsPanel : UserControl
     {
         if (_initializing) return;
         _taskbarSettings.Enabled = TaskbarEnabledCheck.IsChecked == true;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void TaskbarAutoHideCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
         _taskbarSettings.AutoHide = TaskbarAutoHideCheck.IsChecked == true;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
-    private void TaskbarPositionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void TaskbarPositionButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_initializing)
+        if (_initializing) return;
+        if (sender is not Button btn) return;
+        var pos = btn.Name switch
         {
-            FileLog.Write("taskbar", $"Position combo ignoré pendant l'initialisation (index={TaskbarPositionCombo.SelectedIndex})");
-            return;
-        }
-        if (TaskbarPositionCombo.SelectedItem is not ComboBoxItem)
+            "TaskbarPositionBottomButton" => TaskbarPosition.Bottom,
+            "TaskbarPositionTopButton" => TaskbarPosition.Top,
+            "TaskbarPositionLeftButton" => TaskbarPosition.Left,
+            "TaskbarPositionRightButton" => TaskbarPosition.Right,
+            _ => TaskbarPosition.Bottom
+        };
+        if (_taskbarSettings.Position == pos) return;
+        _taskbarSettings.Position = pos;
+        UpdateTaskbarPositionButtonVisuals();
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
+    }
+
+    private void UpdateTaskbarPositionButtonVisuals()
+    {
+        var selected = _taskbarSettings.Position;
+        void Set(Button btn, TaskbarPosition p)
         {
-            FileLog.Write("taskbar", $"Position combo sans item sélectionné (index={TaskbarPositionCombo.SelectedIndex})");
-            return;
+            bool isSelected = p == selected;
+            if (btn.Content is Border outer && outer.Child is Border inner)
+            {
+                var accent = (Brush?)this.TryFindResource("DsAccent") ?? Brushes.Gray;
+                var muted = (Brush?)this.TryFindResource("DsMuted") ?? Brushes.Gray;
+                var surface = (Brush?)this.TryFindResource("DsSurface") ?? Brushes.Transparent;
+                outer.BorderBrush = isSelected ? accent : muted;
+                inner.BorderBrush = outer.BorderBrush;
+                outer.BorderThickness = isSelected ? new Thickness(2) : new Thickness(1);
+                outer.Background = isSelected ? surface : Brushes.Transparent;
+            }
         }
-        _taskbarSettings.Position = (TaskbarPosition)TaskbarPositionCombo.SelectedIndex;
-        FileLog.Write("taskbar", $"Position sélectionnée={_taskbarSettings.Position} (index={TaskbarPositionCombo.SelectedIndex}) -> application");
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        Set(TaskbarPositionBottomButton, TaskbarPosition.Bottom);
+        Set(TaskbarPositionTopButton, TaskbarPosition.Top);
+        Set(TaskbarPositionLeftButton, TaskbarPosition.Left);
+        Set(TaskbarPositionRightButton, TaskbarPosition.Right);
     }
 
     private void TaskbarShapeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing || TaskbarShapeCombo.SelectedItem is not ComboBoxItem) return;
         _taskbarSettings.Shape = (TaskbarShape)TaskbarShapeCombo.SelectedIndex;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
-    private void TaskbarThicknessCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void TaskbarThicknessButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_initializing || TaskbarThicknessCombo.SelectedItem is not ComboBoxItem item) return;
-        if (item.Content is string content &&
-            double.TryParse(content, System.Globalization.NumberStyles.Any,
-                          System.Globalization.CultureInfo.InvariantCulture, out var val))
-        {
-            _taskbarSettings.ThicknessDip = val;
-            _onSettingsChanged?.Invoke(_taskbarSettings);
-        }
+        if (_initializing || sender is not Button btn) return;
+        if (!double.TryParse(btn.Tag as string, System.Globalization.NumberStyles.Any,
+                          System.Globalization.CultureInfo.InvariantCulture, out var val)) return;
+        _taskbarSettings.ThicknessDip = val;
+        _taskbarSettings.HeightDip = 0;
+        UpdateTaskbarThicknessButtonVisuals();
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
-    private void TaskbarLengthCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void UpdateTaskbarThicknessButtonVisuals()
     {
-        if (_initializing || TaskbarLengthCombo.SelectedItem is not ComboBoxItem item) return;
-        if (item.Content is string content && content.EndsWith(" %", StringComparison.Ordinal) &&
-            int.TryParse(content[..^2], out var pct))
+        double selected = _taskbarSettings.ThicknessDip;
+        void Set(Button btn, double value)
         {
-            _taskbarSettings.LengthPercent = pct;
-            _onSettingsChanged?.Invoke(_taskbarSettings);
+            bool isSelected = Math.Abs(value - selected) < 0.001;
+            if (btn.Content is Border bar)
+            {
+                var accent = (Brush?)this.TryFindResource("DsAccent") ?? Brushes.Gray;
+                var muted = (Brush?)this.TryFindResource("DsMuted") ?? Brushes.Gray;
+                var surface = (Brush?)this.TryFindResource("DsSurface") ?? Brushes.Transparent;
+                bar.Background = isSelected ? accent : muted;
+                btn.Background = isSelected ? surface : Brushes.Transparent;
+                btn.BorderBrush = isSelected ? accent : muted;
+                btn.BorderThickness = isSelected ? new Thickness(1.5) : new Thickness(1);
+            }
         }
+        Set(TaskbarThickness36Button, 36);
+        Set(TaskbarThickness44Button, 44);
+        Set(TaskbarThickness56Button, 56);
+        Set(TaskbarThickness72Button, 72);
+        Set(TaskbarThickness88Button, 88);
+        Set(TaskbarThickness104Button, 104);
+    }
+
+    private void TaskbarLengthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializing || _taskbarSettings is null || TaskbarLengthSlider is null) return;
+        var pct = (int)Math.Round(TaskbarLengthSlider.Value);
+        _taskbarSettings.LengthPercent = pct;
+        TaskbarLengthValue.Text = $"{pct} %";
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void TaskbarOpacityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -815,7 +928,8 @@ public partial class DesktopSettingsPanel : UserControl
             int.TryParse(content[..^2], out var pct))
         {
             _taskbarSettings.OpacityPercent = pct;
-            _onSettingsChanged?.Invoke(_taskbarSettings);
+            _mainWindow.RefreshDesktopPreview();
+        MarkPending();
         }
     }
 
@@ -823,7 +937,8 @@ public partial class DesktopSettingsPanel : UserControl
     {
         if (_initializing || TaskbarAlignmentCombo.SelectedItem is not ComboBoxItem) return;
         _taskbarSettings.Alignment = (TaskbarAlignment)TaskbarAlignmentCombo.SelectedIndex;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void TaskbarIconSpacingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -831,35 +946,40 @@ public partial class DesktopSettingsPanel : UserControl
         if (_initializing) return;
         _taskbarSettings.IconSpacingDip = (int)Math.Round(e.NewValue);
         TaskbarIconSpacingValue.Text = $"{_taskbarSettings.IconSpacingDip:0} DIP";
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void TaskbarShowOnAllMonitorsCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
         _taskbarSettings.ShowOnAllMonitors = TaskbarShowOnAllMonitorsCheck.IsChecked == true;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void TaskbarShowWindowsButtonCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
         _taskbarSettings.ShowWindowsButton = TaskbarShowWindowsButtonCheck.IsChecked == true;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void TaskbarShowTaskViewCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (_initializing) return;
         _taskbarSettings.ShowTaskViewButton = TaskbarShowTaskViewCheck.IsChecked == true;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void TaskbarNativeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing || TaskbarNativeCombo.SelectedItem is not ComboBoxItem) return;
         _taskbarSettings.NativeTaskbar = (NativeTaskbarVisibility)TaskbarNativeCombo.SelectedIndex;
-        _onSettingsChanged?.Invoke(_taskbarSettings);
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
     }
 
     private void AddTaskbarPinned_Click(object sender, RoutedEventArgs e)
@@ -929,7 +1049,8 @@ public partial class DesktopSettingsPanel : UserControl
         if (added)
         {
             RefreshTaskbarPinnedList();
-            _onSettingsChanged?.Invoke(_taskbarSettings);
+            _mainWindow.RefreshDesktopPreview();
+        MarkPending();
         }
     }
 

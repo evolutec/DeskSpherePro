@@ -128,6 +128,14 @@
                                        FontSize="18"
                                        VerticalAlignment="Center" />
                             </DockPanel>
+                            <Button x:Name="ApplyPreviewButton"
+                                    DockPanel.Dock="Bottom"
+                                    Content="{loc:Loc Common_Apply}"
+                                    Visibility="Collapsed"
+                                    Style="{StaticResource Ds.Button.Primary}"
+                                    HorizontalAlignment="Right"
+                                    Margin="0,10,0,0"
+                                    Click="ApplyPreviewButton_Click" />
                             <local:DesktopPreviewControl x:Name="DesktopPreview" VerticalAlignment="Stretch" />
                         </DockPanel>
                     </Border>
