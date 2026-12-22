@@ -187,27 +187,72 @@ public static class RunningWindowTracker
         {
             if (File.Exists(path))
             {
-                using var icon = System.Drawing.Icon.ExtractAssociatedIcon(path);
-                if (icon is not null)
+                // Préférer SHGetFileInfo avec SHGFI_LARGEICON (32×32) : ExtractAssociatedIcon
+                // retourne souvent une icône 16×16 floue une fois étirée, ou rien du tout
+                // pour les applis système modernes (UWP/WinUI3) de System32.
+                result = ExtractIconViaShell(path);
+                if (result is null)
                 {
-                    using var bmp = icon.ToBitmap();
-                    using var ms = new MemoryStream();
-                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-                    ms.Position = 0;
-                    var image = new BitmapImage();
-                    image.BeginInit();
-                    image.CacheOption = BitmapCacheOption.OnLoad;
-                    image.StreamSource = ms;
-                    image.EndInit();
-                    image.Freeze();
-                    result = image;
+                    result = ExtractIconViaAssociated(path);
                 }
             }
         }
         catch { result = null; }
 
         IconCache[path] = result;
+        if (result is null)
+            FileLog.Write("taskbar", $"Aucune icône extraite pour : {path}");
         return result;
+    }
+
+    private static ImageSource? ExtractIconViaShell(string path)
+    {
+        const uint SHGFI_ICON = 0x100;
+        const uint SHGFI_LARGEICON = 0x0;
+        const uint SHGFI_SMALLICON = 0x1;
+        const uint SHGFI_USEFILEATTRIBUTES = 0x10;
+
+        SHFILEINFO shfi = new();
+        int cbFileInfo = System.Runtime.InteropServices.Marshal.SizeOf(shfi);
+        IntPtr hImg = SHGetFileInfo(path, 0, ref shfi, (uint)cbFileInfo,
+            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
+        if (hImg == IntPtr.Zero || shfi.hIcon == IntPtr.Zero) return null;
+        try
+        {
+            using var icon = System.Drawing.Icon.FromHandle(shfi.hIcon);
+            using var bmp = icon.ToBitmap();
+            using var ms = new MemoryStream();
+            bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+            ms.Position = 0;
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = ms;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        finally
+        {
+            DestroyIcon(shfi.hIcon);
+        }
+    }
+
+    private static ImageSource? ExtractIconViaAssociated(string path)
+    {
+        using var icon = System.Drawing.Icon.ExtractAssociatedIcon(path);
+        if (icon is null) return null;
+        using var bmp = icon.ToBitmap();
+        using var ms = new MemoryStream();
+        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        ms.Position = 0;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = ms;
+        image.EndInit();
+        image.Freeze();
+        return image;
     }
 
     private static IVirtualDesktopManagerPublic? CreateVirtualDesktopManager()
@@ -319,6 +364,24 @@ public static class RunningWindowTracker
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEINFO
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string szTypeName;
+    }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);

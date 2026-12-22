@@ -143,6 +143,11 @@
   <data name="Panel_State" xml:space="preserve"><value>状态</value></data>
   <data name="Common_Close" xml:space="preserve"><value>关闭</value></data>
   <data name="Common_Apply" xml:space="preserve"><value>应用</value></data>
+  <data name="Common_Ok" xml:space="preserve"><value>确定</value></data>
+  <data name="ColorPicker_CurrentColor" xml:space="preserve"><value>当前颜色</value></data>
+  <data name="ColorPicker_Presets" xml:space="preserve"><value>预设颜色</value></data>
+  <data name="ColorPicker_Main" xml:space="preserve"><value>颜色选择器</value></data>
+  <data name="ColorPicker_Hex" xml:space="preserve"><value>Hex</value></data>
   <data name="Panel_NoProfile" xml:space="preserve"><value>未选择配置文件</value></data>
   <data name="Panel_StateProfile" xml:space="preserve"><value>配置文件状态</value></data>
   <data name="Panel_Active" xml:space="preserve"><value>活动</value></data>
@@ -244,6 +249,7 @@
   <data name="Taskbar_ShapeDock3" xml:space="preserve"><value>3 个 Dock 并排</value></data>
   <data name="Taskbar_Opacity" xml:space="preserve"><value>不透明度</value></data>
   <data name="Taskbar_AccentColor" xml:space="preserve"><value>背景颜色</value></data>
+  <data name="Taskbar_ChooseColor" xml:space="preserve"><value>选择颜色</value></data>
   <data name="Taskbar_NotePrimary" xml:space="preserve"><value>阶段 2：仅主显示器，并保留工作区。目前 Windows 任务栏仍显示在其下方；安装程序将在后续阶段禁用它（并在卸载时恢复）。</value></data>
   <data name="Taskbar_TabAppearance" xml:space="preserve"><value>外观</value></data>
   <data name="Taskbar_TabTray" xml:space="preserve"><value>通知区域</value></data>

@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="clr-namespace:DeskSphere.App.Localization"
+             xmlns:local="clr-namespace:DeskSphere.App"
              Background="{DynamicResource DsBackground}"
              Foreground="{DynamicResource DsForeground}"
              HorizontalAlignment="Stretch"
@@ -444,18 +445,37 @@
                                                Margin="0,0,0,8" />
                                     <TextBlock Text="{loc:Loc Taskbar_AccentColor}"
                                                Style="{StaticResource Ds.Text.Label}" />
-                                    <WrapPanel x:Name="TaskbarColorPanel" Margin="0,0,0,10" />
-                                    <TextBlock Text="{loc:Loc Taskbar_Opacity}"
-                                               Style="{StaticResource Ds.Text.Label}" />
-                                    <ComboBox x:Name="TaskbarOpacityCombo"
-                                              Style="{StaticResource Ds.Input.Combo}"
-                                              Margin="0,0,0,8"
-                                              SelectionChanged="TaskbarOpacityCombo_SelectionChanged">
-                                        <ComboBoxItem Content="50 %" />
-                                        <ComboBoxItem Content="70 %" />
-                                        <ComboBoxItem Content="85 %" />
-                                        <ComboBoxItem Content="100 %" />
-                                    </ComboBox>
+                                     <Border x:Name="TaskbarColorSwatch"
+                                             Height="40" Margin="0,0,0,8"
+                                             HorizontalAlignment="Stretch"
+                                             CornerRadius="6"
+                                             BorderBrush="{DynamicResource DsBorder}"
+                                             BorderThickness="1"
+                                             Cursor="Hand"
+                                             ToolTip="{loc:Loc Taskbar_ChooseColor}"
+                                             MouseLeftButtonUp="TaskbarColorSwatch_MouseLeftButtonUp" />
+                                     <Popup x:Name="ColorPickerPopup"
+                                            PlacementTarget="{Binding ElementName=TaskbarColorSwatch}"
+                                            Placement="Bottom"
+                                            StaysOpen="False"
+                                            AllowsTransparency="True"
+                                            PopupAnimation="Fade">
+                                         <local:ColorPickerFlyout x:Name="ColorPickerFlyout"
+                                                                  ColorChanged="ColorPickerFlyout_ColorChanged" />
+                                     </Popup>
+                                     <TextBlock Text="{loc:Loc Taskbar_Opacity}"
+                                                Style="{StaticResource Ds.Text.Label}" />
+                                     <Slider x:Name="TaskbarOpacitySlider"
+                                             Style="{StaticResource Ds.Input.Slider}"
+                                             Minimum="10" Maximum="100" TickFrequency="10"
+                                             IsSnapToTickEnabled="True"
+                                             Margin="0,0,0,8"
+                                             ValueChanged="TaskbarOpacitySlider_ValueChanged" />
+                                     <TextBlock x:Name="TaskbarOpacityValue"
+                                                Text="100 %"
+                                                Foreground="{DynamicResource DsMuted}"
+                                                FontSize="10.5"
+                                                Margin="0,0,0,8" />
                                 </StackPanel>
                             </Border>
 

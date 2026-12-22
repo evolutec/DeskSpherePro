@@ -143,6 +143,11 @@
   <data name="Panel_State" xml:space="preserve"><value>الحالة</value></data>
   <data name="Common_Close" xml:space="preserve"><value>إغلاق</value></data>
   <data name="Common_Apply" xml:space="preserve"><value>تطبيق</value></data>
+  <data name="Common_Ok" xml:space="preserve"><value>موافق</value></data>
+  <data name="ColorPicker_CurrentColor" xml:space="preserve"><value>اللون الحالي</value></data>
+  <data name="ColorPicker_Presets" xml:space="preserve"><value>ألوان جاهزة</value></data>
+  <data name="ColorPicker_Main" xml:space="preserve"><value>منتج اختيار اللون</value></data>
+  <data name="ColorPicker_Hex" xml:space="preserve"><value>Hex</value></data>
   <data name="Panel_NoProfile" xml:space="preserve"><value>لا يوجد ملف تحديد ملف شخصي</value></data>
   <data name="Panel_StateProfile" xml:space="preserve"><value>حالة الملف الشخصي</value></data>
   <data name="Panel_Active" xml:space="preserve"><value>نشط</value></data>
@@ -244,6 +249,7 @@
   <data name="Taskbar_ShapeDock3" xml:space="preserve"><value>ثلاثة أرصفة جنبًا إلى جنب</value></data>
   <data name="Taskbar_Opacity" xml:space="preserve"><value>التعتيم</value></data>
   <data name="Taskbar_AccentColor" xml:space="preserve"><value>لون الخلفية</value></data>
+  <data name="Taskbar_ChooseColor" xml:space="preserve"><value>اختر لونًا</value></data>
   <data name="Taskbar_NotePrimary" xml:space="preserve"><value>المرحلة 2: الشاشة الرئيسية فقط، مع منطقة عمل محجوزة. يبقى شريط Windows ظاهرًا في الأسفل حاليًا؛ سيعطّله المثبت (ويستعيده عند إلغاء التثبيت) في مرحلة لاحقة.</value></data>
   <data name="Taskbar_TabAppearance" xml:space="preserve"><value>المظهر</value></data>
   <data name="Taskbar_TabTray" xml:space="preserve"><value>منطقة الإشعارات</value></data>

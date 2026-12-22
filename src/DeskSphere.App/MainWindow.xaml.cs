@@ -1935,7 +1935,7 @@ public partial class MainWindow : Window
         UpdateApplyPreviewButtonVisibility();
     }
 
-    private void UpdateApplyPreviewButtonVisibility()
+    internal void UpdateApplyPreviewButtonVisibility()
     {
         bool show = _isDesktopSettingsOpen && DesktopSettingsOverlay.HasPendingChanges;
         ApplyPreviewButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;

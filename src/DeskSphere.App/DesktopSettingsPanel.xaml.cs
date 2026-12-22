@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using DeskSphere.App.Localization;
 using DeskSphere.App.Taskbar;
 using DeskSphere.Core;
@@ -313,6 +314,7 @@ public partial class DesktopSettingsPanel : UserControl
     private void MarkPending()
     {
         _hasPendingChanges = true;
+        _mainWindow.UpdateApplyPreviewButtonVisibility();
     }
 
     /// <summary>Applique les modifications en attente au profil et les persiste en base de données.</summary>
@@ -657,7 +659,8 @@ public partial class DesktopSettingsPanel : UserControl
             TaskbarEnabledCheck.IsChecked = _taskbarSettings.Enabled;
             TaskbarAutoHideCheck.IsChecked = _taskbarSettings.AutoHide;
             TaskbarShapeCombo.SelectedIndex = (int)_taskbarSettings.Shape;
-            TaskbarOpacityCombo.SelectedIndex = NearestOpacityIndex(_taskbarSettings.OpacityPercent);
+            TaskbarOpacitySlider.Value = _taskbarSettings.OpacityPercent;
+            TaskbarOpacityValue.Text = $"{_taskbarSettings.OpacityPercent} %";
             TaskbarAlignmentCombo.SelectedIndex = (int)_taskbarSettings.Alignment;
             TaskbarShowOnAllMonitorsCheck.IsChecked = _taskbarSettings.ShowOnAllMonitors;
             TaskbarShowWindowsButtonCheck.IsChecked = _taskbarSettings.ShowWindowsButton;
@@ -665,7 +668,7 @@ public partial class DesktopSettingsPanel : UserControl
             TaskbarLengthSlider.Value = _taskbarSettings.LengthPercent;
             TaskbarLengthValue.Text = $"{_taskbarSettings.LengthPercent} %";
             TaskbarNativeCombo.SelectedIndex = (int)_taskbarSettings.NativeTaskbar;
-            BuildTaskbarColorButtons();
+            InitTaskbarColor();
             RefreshTaskbarPinnedList();
 
             if (TaskbarIconSpacingSlider is not null)
@@ -680,46 +683,54 @@ public partial class DesktopSettingsPanel : UserControl
         }
     }
 
-    private void BuildTaskbarColorButtons()
+    private void InitTaskbarColor()
     {
-        TaskbarColorPanel.Children.Clear();
-        foreach (var hex in TaskbarColorChoices)
-        {
-            var btn = new Button
-            {
-                Tag = hex,
-                Background = (Brush?)new BrushConverter().ConvertFromString(hex),
-                Style = TryFindResource("Ds.AccentButton") as Style,
-                ToolTip = hex,
-                Width = 24,
-                Height = 24,
-                Margin = new Thickness(0, 0, 6, 6),
-                Padding = new Thickness(0)
-            };
-            btn.Click += TaskbarColorButton_Click;
-            TaskbarColorPanel.Children.Add(btn);
-        }
-        UpdateTaskbarColorSelection();
+        UpdateTaskbarColorSwatch();
     }
 
-    private void TaskbarColorButton_Click(object sender, RoutedEventArgs e)
+    private void TaskbarColorSwatch_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not Button btn || btn.Tag is not string hex) return;
+        e.Handled = true;
+        if (_taskbarSettings is null) return;
+        var color = ParseHex(_taskbarSettings.ColorHex ?? "#232733");
+        ColorPickerFlyout.SelectedColor = color ?? Colors.Transparent;
+        ColorPickerPopup.IsOpen = true;
+    }
+
+    private void ColorPickerFlyout_ColorChanged(string hex)
+    {
+        if (_taskbarSettings is null) return;
         _taskbarSettings.ColorHex = hex;
-        UpdateTaskbarColorSelection();
+        UpdateTaskbarColorSwatch();
         _mainWindow.RefreshDesktopPreview();
         MarkPending();
     }
 
-    private void UpdateTaskbarColorSelection()
+    private static Color? ParseHex(string? hex)
     {
-        var activeHex = _taskbarSettings.ColorHex;
-        foreach (var child in TaskbarColorPanel.Children)
+        if (string.IsNullOrWhiteSpace(hex)) return null;
+        try
         {
-            if (child is not Button btn) continue;
-            bool isActive = string.Equals(btn.Tag as string, activeHex, StringComparison.OrdinalIgnoreCase);
-            btn.BorderBrush = isActive ? (TryFindResource("DsForeground") as Brush ?? Brushes.White) : Brushes.Transparent;
-            btn.BorderThickness = isActive ? new Thickness(2) : new Thickness(0);
+            var s = hex.Trim();
+            if (!s.StartsWith("#")) s = "#" + s;
+            return (Color)ColorConverter.ConvertFromString(s)!;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void UpdateTaskbarColorSwatch()
+    {
+        var hex = _taskbarSettings?.ColorHex ?? "#232733";
+        try
+        {
+            TaskbarColorSwatch.Background = (Brush?)new BrushConverter().ConvertFromString(hex) ?? Brushes.Transparent;
+        }
+        catch
+        {
+            TaskbarColorSwatch.Background = Brushes.Transparent;
         }
     }
 
@@ -921,16 +932,14 @@ public partial class DesktopSettingsPanel : UserControl
         MarkPending();
     }
 
-    private void TaskbarOpacityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void TaskbarOpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_initializing || TaskbarOpacityCombo.SelectedItem is not ComboBoxItem item) return;
-        if (item.Content is string content && content.EndsWith(" %", StringComparison.Ordinal) &&
-            int.TryParse(content[..^2], out var pct))
-        {
-            _taskbarSettings.OpacityPercent = pct;
-            _mainWindow.RefreshDesktopPreview();
+        if (_initializing || _taskbarSettings is null || TaskbarOpacityValue is null) return;
+        var pct = (int)Math.Round(e.NewValue);
+        _taskbarSettings.OpacityPercent = pct;
+        TaskbarOpacityValue.Text = $"{pct} %";
+        _mainWindow.RefreshDesktopPreview();
         MarkPending();
-        }
     }
 
     private void TaskbarAlignmentCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1056,14 +1065,6 @@ public partial class DesktopSettingsPanel : UserControl
 
     // ==================== Helpers ====================
 
-    private static int NearestOpacityIndex(int pct)
-    {
-        var choices = new[] { 50, 70, 85, 100 };
-        return choices.Select((v, i) => new { v, i })
-                      .OrderBy(x => Math.Abs(x.v - pct))
-                      .First().i;
-    }
-
     private static int NearestThicknessIndex(double dip)
     {
         var choices = new[] { 36.0, 44.0, 56.0, 72.0, 88.0, 104.0 };
@@ -1079,12 +1080,4 @@ public partial class DesktopSettingsPanel : UserControl
                       .OrderBy(x => Math.Abs(x.v - pct))
                       .First().i;
     }
-
-    private static readonly string[] TaskbarColorChoices =
-    {
-        "#101828", "#1E1E2E", "#232733", "#1D4ED8",
-        "#6D28D9", "#9333EA", "#C026D3", "#DB2777",
-        "#0E7490", "#0D9488", "#14532D", "#166534",
-        "#B45309", "#C2410C", "#F8FAFC", "#E2E8F0",
-    };
 }

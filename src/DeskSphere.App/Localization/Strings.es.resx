@@ -143,6 +143,11 @@
   <data name="Panel_State" xml:space="preserve"><value>Estado</value></data>
   <data name="Common_Close" xml:space="preserve"><value>Cerrar</value></data>
   <data name="Common_Apply" xml:space="preserve"><value>Aplicar</value></data>
+  <data name="Common_Ok" xml:space="preserve"><value>Aceptar</value></data>
+  <data name="ColorPicker_CurrentColor" xml:space="preserve"><value>Color actual</value></data>
+  <data name="ColorPicker_Presets" xml:space="preserve"><value>Colores predeterminados</value></data>
+  <data name="ColorPicker_Main" xml:space="preserve"><value>Selector de color</value></data>
+  <data name="ColorPicker_Hex" xml:space="preserve"><value>Hex</value></data>
   <data name="Panel_NoProfile" xml:space="preserve"><value>Ningún perfil seleccionado</value></data>
   <data name="Panel_StateProfile" xml:space="preserve"><value>Estado del perfil</value></data>
   <data name="Panel_Active" xml:space="preserve"><value>Activo</value></data>
@@ -244,6 +249,7 @@
   <data name="Taskbar_ShapeDock3" xml:space="preserve"><value>3 docks lado a lado</value></data>
   <data name="Taskbar_Opacity" xml:space="preserve"><value>Opacidad</value></data>
   <data name="Taskbar_AccentColor" xml:space="preserve"><value>Color de fondo</value></data>
+  <data name="Taskbar_ChooseColor" xml:space="preserve"><value>Elegir color</value></data>
   <data name="Taskbar_NotePrimary" xml:space="preserve"><value>Fase 2: solo monitor principal, con área de trabajo reservada. Por ahora la barra de Windows sigue visible debajo; el instalador la desactivará (y la restaurará al desinstalar) en una fase posterior.</value></data>
   <data name="Taskbar_TabAppearance" xml:space="preserve"><value>Apariencia</value></data>
   <data name="Taskbar_TabTray" xml:space="preserve"><value>Área de notificación</value></data>
