@@ -112,9 +112,6 @@ public sealed class TaskbarTests
         Assert.False(settings.AutoHide);
         Assert.Empty(settings.PinnedApps);
         Assert.Equal(TaskbarAlignment.Left, settings.Alignment);
-        Assert.True(settings.ShowStartButton);
-        Assert.True(settings.ShowTaskViewButton);
-        Assert.True(settings.ShowOnAllMonitors);
         Assert.True(settings.ShowWindowsButton);
         Assert.Equal(100, settings.LengthPercent);
         Assert.Empty(settings.IconOrder);
@@ -158,10 +155,11 @@ public sealed class TaskbarTests
                 Enabled = true,
                 AutoHide = true,
                 Alignment = TaskbarAlignment.Center,
-                ShowStartButton = false,
                 ShowTaskViewButton = false,
                 ShowOnAllMonitors = false,
                 ShowWindowsButton = false,
+                QuickSettingsMode = QuickSettingsMode.Cards,
+                QuickSettingsShowOnAllMonitors = false,
                 NativeTaskbar = NativeTaskbarVisibility.HiddenWhenMaximized,
                 LengthPercent = 65,
                 IconOrder = { "sys:windows", "pin:C:\\Apps\\term.exe", "sys:taskview" },
@@ -186,10 +184,11 @@ public sealed class TaskbarTests
             Assert.True(loaded.Enabled);
             Assert.True(loaded.AutoHide);
             Assert.Equal(TaskbarAlignment.Center, loaded.Alignment);
-            Assert.False(loaded.ShowStartButton);
             Assert.False(loaded.ShowTaskViewButton);
             Assert.False(loaded.ShowOnAllMonitors);
             Assert.False(loaded.ShowWindowsButton);
+            Assert.Equal(QuickSettingsMode.Cards, loaded.QuickSettingsMode);
+            Assert.False(loaded.QuickSettingsShowOnAllMonitors);
             Assert.Equal(NativeTaskbarVisibility.HiddenWhenMaximized, loaded.NativeTaskbar);
             Assert.Equal(65, loaded.LengthPercent);
             Assert.Equal(new[] { "sys:windows", "pin:C:\\Apps\\term.exe", "sys:taskview" }, loaded.IconOrder);
@@ -208,6 +207,35 @@ public sealed class TaskbarTests
         {
             try { Directory.Delete(dir, recursive: true); } catch { /* nettoyage best-effort */ }
         }
+    }
+
+    [Fact]
+    public void TaskbarSettings_Clone_CopyFrom_KeepsNotificationModes()
+    {
+        var source = new TaskbarSettings
+        {
+            QuickSettingsMode = QuickSettingsMode.Circle,
+            QuickSettingsShowOnAllMonitors = false,
+            HiddenIconsMode = HiddenIconsMode.ShowAllIcons,
+            ShowDate = false,
+            ShowTime = true,
+        };
+
+        var clone = source.Clone();
+        Assert.Equal(QuickSettingsMode.Circle, clone.QuickSettingsMode);
+        Assert.False(clone.QuickSettingsShowOnAllMonitors);
+        Assert.Equal(HiddenIconsMode.ShowAllIcons, clone.HiddenIconsMode);
+        Assert.False(clone.ShowDate);
+        Assert.True(clone.ShowTime);
+
+        clone.QuickSettingsMode = QuickSettingsMode.Cards;
+        clone.QuickSettingsShowOnAllMonitors = true;
+        clone.HiddenIconsMode = HiddenIconsMode.ShowHiddenArea;
+        source.CopyFrom(clone);
+
+        Assert.Equal(QuickSettingsMode.Cards, source.QuickSettingsMode);
+        Assert.True(source.QuickSettingsShowOnAllMonitors);
+        Assert.Equal(HiddenIconsMode.ShowHiddenArea, source.HiddenIconsMode);
     }
 
     [Theory]

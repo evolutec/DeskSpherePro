@@ -126,6 +126,7 @@ public partial class DesktopSettingsPanel : UserControl
                 InitTaskbarUI();
                 break;
             case ViewMode.Notifications:
+                InitNotificationsUI();
                 break;
         }
     }
@@ -895,10 +896,35 @@ public partial class DesktopSettingsPanel : UserControl
         MarkPending();
     }
 
+    private void InitNotificationsUI()
+    {
+        _initializing = true;
+        try
+        {
+            NotificationsShowDateCheck.IsChecked = _taskbarSettings.ShowDate;
+            NotificationsShowTimeCheck.IsChecked = _taskbarSettings.ShowTime;
+            NotificationsQuickSettingsModeCombo.SelectedIndex = (int)_taskbarSettings.QuickSettingsMode;
+            NotificationsQuickSettingsScopeCombo.SelectedIndex = _taskbarSettings.QuickSettingsShowOnAllMonitors ? 0 : 1;
+            NotificationsHiddenIconsModeCombo.SelectedIndex = (int)_taskbarSettings.HiddenIconsMode;
+        }
+        finally
+        {
+            _initializing = false;
+        }
+    }
+
     private void NotificationsQuickSettingsModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing || NotificationsQuickSettingsModeCombo.SelectedItem is not ComboBoxItem) return;
         _taskbarSettings.QuickSettingsMode = (QuickSettingsMode)NotificationsQuickSettingsModeCombo.SelectedIndex;
+        _mainWindow.RefreshDesktopPreview();
+        MarkPending();
+    }
+
+    private void NotificationsQuickSettingsScopeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializing || NotificationsQuickSettingsScopeCombo.SelectedItem is not ComboBoxItem) return;
+        _taskbarSettings.QuickSettingsShowOnAllMonitors = NotificationsQuickSettingsScopeCombo.SelectedIndex == 0;
         _mainWindow.RefreshDesktopPreview();
         MarkPending();
     }

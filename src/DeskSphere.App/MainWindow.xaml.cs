@@ -1790,7 +1790,7 @@ public partial class MainWindow : Window
             : _taskbarSettings;
 
         DesktopPreview.Render(_selected?.WallpaperPath, visibleIcons, settings, ExtractIconImage,
-            () => _taskbarHost.PrimaryWindow?.GetTrayPreviewIcons() ?? Array.Empty<CustomTaskbarWindow.TrayPreviewIcon>(),
+            () => _taskbarHost.PrimaryWindow?.GetFullTrayPreviewIcons() ?? Array.Empty<CustomTaskbarWindow.TrayPreviewIcon>(),
             allowIconDrag: active,
             allowTaskbarDrag: active);
     }
@@ -1922,7 +1922,9 @@ public partial class MainWindow : Window
     private void CloseDesktopSettingsPanel()
     {
         if (!_isDesktopSettingsOpen) return;
-        // Sauvegarde persistante de toutes les modifications du panneau (wallpaper, icônes, taskbar, notifications).
+        // Fermeture : persistance uniquement. Les modifications restent dans l'aperçu
+        // et ne sont propagées à la barre des tâches custom que via le bouton « Appliquer »
+        // situé sous l'aperçu.
         DesktopSettingsOverlay.SaveAllSettings();
         _isDesktopSettingsOpen = false;
         CloseDesktopSettingsPanelLayout();

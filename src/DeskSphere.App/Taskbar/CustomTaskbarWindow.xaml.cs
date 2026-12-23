@@ -49,7 +49,7 @@ public partial class CustomTaskbarWindow : Window
     private static readonly Brush FlyoutAccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x7F, 0xDB, 0xFF)));
     private static readonly Brush FlyoutMutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xA7, 0xB0, 0xBE)));
 
-    internal enum TrayKind { Volume, Battery, Network, Hidden, QuickSettings, Other }
+    public enum TrayKind { Volume, Battery, Network, Hidden, QuickSettings, Other }
 
     private sealed record IconDescriptor(string Token, string Kind, Func<Button> Factory, long StableOrder = long.MaxValue);
 
@@ -103,6 +103,11 @@ public partial class CustomTaskbarWindow : Window
     private double _monitorScale = 1.0;
     private bool _isPrimaryMonitor;
     private bool _hasMonitorContext;
+
+    // Icônes réellement présentes dans la zone de notification, y compris celles
+    // masquées temporairement par le mode « cercle unique » : l'aperçu en a
+    // besoin pour retrouver les cartes dès que l'utilisateur repasse en Cartes.
+    private readonly Dictionary<string, TrayPreviewIcon> _fullTrayIconByKey = new(StringComparer.Ordinal);
     /// <summary>Cellules de la grille Custom occupées : index de cellule → jeton de l'icône. Permet d'empêcher plusieurs icônes par case.</summary>
     private readonly Dictionary<int, string> _gridOccupied = new();
 
@@ -1940,24 +1945,49 @@ public partial class CustomTaskbarWindow : Window
             _cachedTrayButtons = uiaButtons.ToList();
         }
 
+        // Mode « toutes les icônes alignées » : pas de chevron de débordement.
+        if (_settings.HiddenIconsMode == HiddenIconsMode.ShowAllIcons)
+            uiaButtons = uiaButtons.Where(b => ClassifyTrayButton(b) != TrayKind.Hidden).ToList();
+
         // Complément registre : icônes de débordement (Docker Desktop, pilotes
         // graphiques…) que l'UIA ne trouve pas toujours dans le pont XAML.
         // Filtrage vivant (exe existant + processus en cours) + dédup par exe :
         // évite d'afficher ~77 entrées historiques en glyphes-littéraux.
         var registryButtons = NativeTrayService.GetRegistryButtons();
         var uiaNames = new HashSet<string>(uiaButtons.Select(b => b.Name), StringComparer.OrdinalIgnoreCase);
-        var buttons = uiaButtons.Concat(registryButtons.Where(b => !uiaNames.Contains(b.Name))).ToList();
+        var allButtons = uiaButtons.Concat(registryButtons.Where(b => !uiaNames.Contains(b.Name))).ToList();
+
+        bool showHiddenArea = _settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea;
+        bool hasOverflowButtons = allButtons.Any(b => b.IsOverflow);
+        bool hasRegistryHidden = registryButtons.Any(b => b.IsPromoted == 0);
+        bool hasUiAChevron = uiaButtons.Any(b => ClassifyTrayButton(b) == TrayKind.Hidden);
+        bool addSyntheticChevron = showHiddenArea && !hasUiAChevron;
+
+        // Mode « cercle unique » : les cartes réseau/son/batterie disparaissent de
+        // la zone visible, remplacées par le bouton synthétique Quick Settings.
+        // Si le cercle est limité à l'écran principal, les autres moniteurs
+        // conservent leurs cartes séparées.
+        bool circleHidesCards = _settings.QuickSettingsMode == QuickSettingsMode.Circle
+            && (_settings.QuickSettingsShowOnAllMonitors || _isPrimaryMonitor);
+        var panelButtons = allButtons
+            .Where(b => !(circleHidesCards && IsTrayCard(b)))
+            // Les icônes de débordement restent derrière le chevron : elles ne
+            // doivent pas être rendues dans la zone visible (écran secondaire).
+            .Where(b => !(showHiddenArea && b.IsOverflow))
+            // Icônes marquées cachées dans le registre mais absentes du pont UIA :
+            // elles restent dans la zone cachée, jamais rendues à l'écran.
+            .Where(b => !(showHiddenArea && b.IsRegistryOnly && b.IsPromoted == 0))
+            .ToList();
+        FileLog.Write("taskbar", $"Tray : QS={_settings.QuickSettingsMode} scopeAll={_settings.QuickSettingsShowOnAllMonitors} primary={_isPrimaryMonitor} cartesMasquees={circleHidesCards} all={allButtons.Count} panel={panelButtons.Count} overflow={hasOverflowButtons} regHidden={hasRegistryHidden} chevron={hasUiAChevron} chevronSynth={addSyntheticChevron}");
 
         // Chevron synthétique de repli : si l'UIA n'a pas exposé le bouton
         // « afficher les icônes cachées » (barre native déjà cachée, premier
-        // lancement, pont XAML indisponible) mais que le registre contient des
-        // icônes de débordement vivantes, ajouter un chevron DeskSphere qui
-        // ouvre le flyout des icônes cachées sans réactiver la barre native.
-        bool hasRegistryHidden = registryButtons.Any(b => b.IsPromoted == 0);
-        bool hasUiAChevron = uiaButtons.Any(b => ClassifyTrayButton(b) == TrayKind.Hidden);
-        if (hasRegistryHidden && !hasUiAChevron)
+        // lancement, pont XAML indisponible, moniteur secondaire), ajouter un
+        // chevron DeskSphere qui ouvre le flyout des icônes cachées sans
+        // réactiver la barre native. Uniquement en mode « zone icônes cachées ».
+        if (addSyntheticChevron)
         {
-            buttons.Add(new TrayButtonInfo(
+            panelButtons.Add(new TrayButtonInfo(
                 Loc.Get("Taskbar_HiddenIcons"),
                 "SystemTray.RegistryOnly",
                 default,
@@ -1972,25 +2002,74 @@ public partial class CustomTaskbarWindow : Window
 
         // Icône synthétique Quick Settings : cercle qui ouvre le panneau
         // Quick Settings de Windows 11 (Win+A) depuis la zone de notification custom.
-        buttons.Add(new TrayButtonInfo(
-            Loc.Get("Tooltip_QuickSettings"),
-            "SystemTray.QuickSettings",
-            default,
-            default,
-            IntPtr.Zero,
-            null,
-            0)
+        // Uniquement en mode « cercle unique » (Circle) ; le mode « cartes »
+        // laisse les icônes réseau/son/batterie séparées.
+        if (circleHidesCards)
         {
-            IsRegistryOnly = true,
-        });
+            panelButtons.Add(new TrayButtonInfo(
+                Loc.Get("Tooltip_QuickSettings"),
+                "SystemTray.QuickSettings",
+                default,
+                default,
+                IntPtr.Zero,
+                null,
+                0)
+            {
+                IsRegistryOnly = true,
+            });
+        }
 
-        string signature = string.Join("|", buttons.Select(b => b.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+        // L'icône DeskSphere (app en cours d'exécution) reste masquée quand même
+        // dans l'énumération système : on l'ajoute comme bouton synthétique uniquement
+        // en zone « icônes cachées » activée, pour qu'elle soit toujours visible.
+        bool showDeskSphereTray = _settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea;
+
+        // Liste complète (y compris les cartes masquées en mode cercle) utilisée
+        // par l'aperçu pour retrouver les icônes dès que l'utilisateur repasse
+        // en Cartes. Les entrées connues sont conservées pour les cartes
+        // masquées ; les clés disparues sont purgées.
+        var validKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var b in allButtons)
+        {
+            if (IsDeskSphereTrayIcon(b) || IsActionCenterTrayButton(b)) continue;
+            if (ClassifyTrayButton(b) == TrayKind.Hidden) continue;
+            // Icônes de débordement masquées par le chevron : absentes de la liste complète
+            // pour que l'aperçu ne les affiche pas non plus en mode « zone cachées ».
+            if (showHiddenArea && b.IsOverflow) continue;
+            // Icônes registre marquées cachées : jamais rendues à l'écran.
+            if (showHiddenArea && b.IsRegistryOnly && b.IsPromoted == 0) continue;
+            validKeys.Add(TrayIconCacheKey(b));
+        }
+        foreach (var key in _fullTrayIconByKey.Keys.Where(k => !validKeys.Contains(k)).ToList())
+            _fullTrayIconByKey.Remove(key);
+        foreach (var b in allButtons)
+        {
+            if (IsDeskSphereTrayIcon(b) || IsActionCenterTrayButton(b)) continue;
+            if (ClassifyTrayButton(b) == TrayKind.Hidden) continue;
+            if (showHiddenArea && b.IsOverflow) continue;
+            if (showHiddenArea && b.IsRegistryOnly && b.IsPromoted == 0) continue;
+            var key = TrayIconCacheKey(b);
+            if (_fullTrayIconByKey.ContainsKey(key)) continue;
+            var kind = ClassifyTrayButton(b);
+            _fullTrayIconByKey[key] = new TrayPreviewIcon(
+                null,
+                kind == TrayKind.Battery,
+                kind == TrayKind.Battery ? null : FallbackGlyph(b),
+                24,
+                24,
+                null,
+                kind);
+        }
+
+        string signature = string.Join("|", panelButtons.Select(b => b.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+        if (showDeskSphereTray) signature += "|ds:tray";
+        signature += $"|qs={_settings.QuickSettingsMode}|scope={_settings.QuickSettingsShowOnAllMonitors}|primary={_isPrimaryMonitor}";
         if (signature == _traySignature) return;
         // Aucun bouton trouvé (ex : Shell_TrayWnd du nouveau bureau pas encore
         // prêt après un changement de bureau virtuel) : ne pas vider le panneau
         // ni figer la signature vide — garder l'état actuel et retenter
         // (timer 1 s / 4 s).
-        if (buttons.Count == 0) return;
+        if (panelButtons.Count == 0) return;
         // Le shell peut exposer momentanément uniquement les entrées registre
         // pendant qu'il reconstruit son pont XAML sur le bureau entrant.
         if (_traySignature == "\0not-built" && _trayPanel.Children.Count > 0 && uiaButtons.Count == 0)
@@ -1998,8 +2077,8 @@ public partial class CustomTaskbarWindow : Window
         _traySignature = signature;
 
         _trayPanel.Children.Clear();
-        _trayPanel.Visibility = buttons.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (buttons.Count == 0)
+        _trayPanel.Visibility = panelButtons.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (panelButtons.Count == 0)
         {
             CloseTrayFlyout();
             return;
@@ -2013,13 +2092,13 @@ public partial class CustomTaskbarWindow : Window
         // miniatures DWM transitoires photographiées puis fermées,
         // IconSnapshot PNG (registre), glyphe textuel en dernier recours.
         BitmapSource? trayBitmap = null;
-        IntPtr trayWindow = buttons.FirstOrDefault(b => b.SourceHandle != IntPtr.Zero)?.SourceHandle ?? IntPtr.Zero;
+        IntPtr trayWindow = panelButtons.FirstOrDefault(b => b.SourceHandle != IntPtr.Zero)?.SourceHandle ?? IntPtr.Zero;
         if (trayWindow != IntPtr.Zero && !nativeHidden)
             trayBitmap = TrayIconCapture.CaptureTrayWindow(trayWindow);
 
         var pendingCapture = new List<(Button Button, TrayButtonInfo Info, string Key)>();
 
-        foreach (var trayButton in buttons)
+        foreach (var trayButton in panelButtons)
         {
             // Icône DeskSphere : elle est déjà le bouton Démarrer de la barre principale
             // et/ou réapparaît dans les icônes cachées quand l'app est fermée. On ne la
@@ -2030,8 +2109,7 @@ public partial class CustomTaskbarWindow : Window
             // Icône "Action Center" / centre de notifications (cloche) : supprimée
             // de la zone de notification custom. Le clic sur n'importe quelle icône
             // de notification ouvre le panel notifications (Win+N).
-            var tbName = (trayButton.Name ?? "").ToLowerInvariant();
-            if (tbName.Contains("actioncenter") || tbName.Contains("centre de notifications"))
+            if (IsActionCenterTrayButton(trayButton))
                 continue;
 
             double alongDip;
@@ -2091,6 +2169,20 @@ public partial class CustomTaskbarWindow : Window
                     pendingCapture.Add((button, trayButton, cacheKey));
             }
 
+            // Mise à jour de la liste complète (y compris cartes masquées en mode
+            // cercle) avec l'icône réellement résolue pour ce bouton.
+            if (_fullTrayIconByKey.TryGetValue(cacheKey, out var fullIcon))
+            {
+                _fullTrayIconByKey[cacheKey] = new TrayPreviewIcon(
+                    icon,
+                    fullIcon.IsBattery,
+                    fullIcon.IsBattery ? null : FallbackGlyph(trayButton),
+                    24,
+                    24,
+                    null,
+                    fullIcon.Kind);
+            }
+
             // Icône batterie dédiée : jauge de niveau + indicateur de charge, à fond transparent.
             // Le glyphe est rendu dans un Canvas de la taille exacte du bouton (jamais
             // plus large que lui) pour éviter un rognage côté zone de notification.
@@ -2108,6 +2200,15 @@ public partial class CustomTaskbarWindow : Window
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center,
                     };
+
+            // Marqueur pour que l'aperçu (qui lit ce panneau) sache distinguer les
+            // boutons synthétiques chevron / cercle Quick Settings des vraies icônes.
+            if (kind == TrayKind.Hidden)
+                button.Tag = "ds:chevron";
+            else if (kind == TrayKind.QuickSettings
+                     && captured.IsRegistryOnly && captured.SourceHandle == IntPtr.Zero
+                     && string.Equals(captured.Name, Loc.Get("Tooltip_QuickSettings"), StringComparison.Ordinal))
+                button.Tag = "ds:qs";
 
             button.Click += (_, _) => OnTrayButtonLeft(captured, kind, button);
             if (!IsDeskSphereTrayIcon(captured))
@@ -2143,6 +2244,12 @@ public partial class CustomTaskbarWindow : Window
             _trayPanel.Children.Add(button);
         }
 
+        // Icône DeskSphere toujours visible dans la zone de notification quand
+        // l'app est en cours d'exécution et que la zone « icônes cachées » est
+        // activée (remplace l'entrée système masquée, avec le logo applicatif).
+        if (showDeskSphereTray)
+            AddDeskSphereTrayIcon();
+
         if (pendingCapture.Count > 0)
         {
             var pending = pendingCapture;
@@ -2151,10 +2258,75 @@ public partial class CustomTaskbarWindow : Window
     }
 
     /// <summary>
+    /// Bouton synthétique « DeskSphere » (logo applicatif) dans la zone de
+    /// notification, affiché quand l'app est en cours d'exécution et que la zone
+    /// « icônes cachées » est activée. Clic = ramener/ouvrir DeskSphere.
+    /// </summary>
+    private void AddDeskSphereTrayIcon()
+    {
+        double size = Math.Min(44, Math.Max(32, _settings.EffectiveHeightDip - 10));
+        var button = new Button
+        {
+            Width = size,
+            Height = size,
+            Margin = new Thickness(1),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            Tag = "ds:desksphere",
+        };
+
+        ImageSource? icon = null;
+        try
+        {
+            var bmp = new BitmapImage(new Uri("pack://application:,,,/Resources/icon.png"));
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            icon = bmp;
+        }
+        catch { /* repli glyphe ci-dessous */ }
+
+        button.Content = icon is not null
+            ? new Image { Source = icon, Width = 24, Height = 24, Stretch = Stretch.Uniform }
+            : new TextBlock
+            {
+                Text = "◆",
+                FontSize = 14,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+        button.Click += (_, _) =>
+        {
+            CloseTrayFlyout();
+            FileLog.Write("taskbar", "Clic sur l'icône DeskSphere du tray custom (synthétique)");
+            StartRequested?.Invoke();
+        };
+
+        var ctxMenu = new ContextMenu();
+        var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
+        openItem.Click += (_, _) =>
+        {
+            CloseTrayFlyout();
+            StartRequested?.Invoke();
+        };
+        ctxMenu.Items.Add(openItem);
+        button.ContextMenu = ctxMenu;
+        _trayPanel.Children.Add(button);
+    }
+
+    /// <summary>
     /// Icônes réellement affichées dans la zone de notification de la barre custom,
     /// pour l'aperçu bureau (mêmes bitmaps / batterie, pas de double énumération UIA).
     /// </summary>
-    public sealed record TrayPreviewIcon(ImageSource? Icon, bool IsBattery, string? Glyph = null, double Width = 24, double Height = 24);
+    public sealed record TrayPreviewIcon(
+        ImageSource? Icon,
+        bool IsBattery,
+        string? Glyph = null,
+        double Width = 24,
+        double Height = 24,
+        string? SyntheticKind = null,
+        TrayKind? Kind = null);
 
     internal IReadOnlyList<TrayPreviewIcon> GetTrayPreviewIcons()
     {
@@ -2165,21 +2337,48 @@ public partial class CustomTaskbarWindow : Window
         {
             double w = child.Width > 0 ? child.Width : 24;
             double h = child.Height > 0 ? child.Height : 24;
+            string? synthetic = child.Tag as string;
+            string? syntheticKind = synthetic switch
+            {
+                "ds:chevron" => "chevron",
+                "ds:qs" => "qs",
+                "ds:desksphere" => "desksphere",
+                _ => null,
+            };
             switch (child.Content)
             {
                 case Image img when img.Source is not null:
-                    result.Add(new TrayPreviewIcon(img.Source, false, null, w, h));
+                    result.Add(new TrayPreviewIcon(img.Source, false, null, w, h, syntheticKind));
                     break;
                 case Canvas:
-                    result.Add(new TrayPreviewIcon(null, true, null, w, h));
+                    result.Add(new TrayPreviewIcon(null, true, null, w, h, syntheticKind));
                     break;
                 case TextBlock tb:
-                    result.Add(new TrayPreviewIcon(null, false, tb.Text, w, h));
+                    result.Add(new TrayPreviewIcon(null, false, tb.Text, w, h, syntheticKind));
                     break;
             }
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Toutes les icônes tray réellement présentes, y compris celles masquées
+    /// temporairement par le mode « cercle unique ». L'aperçu utilise cette liste
+    /// pour retrouver les cartes dès que le mode passe en « Cartes ».
+    /// </summary>
+    internal IReadOnlyList<TrayPreviewIcon> GetFullTrayPreviewIcons() => _fullTrayIconByKey.Values.ToList();
+
+    private static bool IsActionCenterTrayButton(TrayButtonInfo button)
+    {
+        var name = (button.Name ?? "").ToLowerInvariant();
+        return name.Contains("actioncenter") || name.Contains("centre de notifications");
+    }
+
+    private static bool IsTrayCard(TrayButtonInfo button)
+    {
+        var kind = ClassifyTrayButton(button);
+        return kind is TrayKind.Volume or TrayKind.Battery or TrayKind.Network;
     }
 
     private static string TrayIconCacheKey(TrayButtonInfo button)
@@ -2456,8 +2655,9 @@ public partial class CustomTaskbarWindow : Window
     {
         string cls = button.ClassName;
         string name = button.Name;
-        if (cls.Contains("NormalButton") &&
-            (name.Contains("cach") || name.Contains("hidden") || name.Contains("Afficher") || name.Contains("Show")))
+        if ((cls.Contains("NormalButton")
+            || (button.IsRegistryOnly && button.SourceHandle == IntPtr.Zero))
+            && (name.Contains("cach") || name.Contains("hidden") || name.Contains("Afficher") || name.Contains("Show")))
         {
             return "⌃";
         }
@@ -2483,12 +2683,57 @@ public partial class CustomTaskbarWindow : Window
 
         string key = $"{kind}:{button.ClassName}:{button.Name}";
 
-        // Toute icône de la zone de notification (batterie, son, réseau, chevron,
-        // paramètres rapides et toutes les autres) ouvre le panel notifications
-        // Windows (Win+N) — plus de flyouts individuels ni d'ouvertures d'applis.
-        try { SystemInput.ToggleNotificationCenter(); }
-        catch { /* fallback ignoré */ }
-        return;
+        if (kind == TrayKind.QuickSettings)
+        {
+            OpenQuickSettings();
+            return;
+        }
+
+        if (_trayFlyout is not null && _trayFlyout.IsOpenFor(key))
+        {
+            CloseTrayFlyout();
+            return;
+        }
+
+        switch (kind)
+        {
+            case TrayKind.Volume:
+                ShowVolumeFlyout(key, anchor);
+                break;
+            case TrayKind.Battery:
+                ShowBatteryFlyout(key, anchor);
+                break;
+            case TrayKind.Network:
+                ShowNetworkFlyout(key, anchor);
+                break;
+            case TrayKind.Hidden:
+                OpenHiddenIcons(button);
+                break;
+            default:
+                if (button.IsRegistryOnly)
+                {
+                    if (!string.IsNullOrWhiteSpace(button.ExecutablePath))
+                    {
+                        ActivateTrayApplication(button.ExecutablePath);
+                        break;
+                    }
+                    bool invoked = false;
+                    try { invoked = NativeTrayService.InvokeByName(button.Name, _monitorPx); }
+                    catch { }
+                    if (!invoked) SyntheticTrayClick(button, rightButton: false);
+                }
+                else
+                {
+                    bool invoked = false;
+                    if (!_nativeHidden)
+                    {
+                        try { invoked = NativeTrayService.Invoke(button, _monitorPx); }
+                        catch { }
+                    }
+                    if (!invoked) SyntheticTrayClick(button, rightButton: false);
+                }
+                break;
+        }
     }
 
     private void OpenQuickSettings()
@@ -3052,15 +3297,21 @@ public partial class CustomTaskbarWindow : Window
         var now = DateTime.Now;
         bool horizontal = TaskbarGeometry.IsHorizontal(_settings.Position);
         // L'horloge suit l'épaisseur choisie (56 DIP → 11,5 historique).
+        var text = new[]
+        {
+            _settings.ShowTime ? now.ToString("HH:mm") : "",
+            _settings.ShowDate ? (horizontal ? now.ToString("d") : now.ToString("dd/MM")) : "",
+        }.Where(s => s.Length > 0);
+
         if (horizontal)
         {
             _clock.FontSize = Math.Clamp(_settings.EffectiveHeightDip * 0.205, 10, 22);
-            _clock.Text = $"{now:HH:mm}\n{now:d}";
+            _clock.Text = string.Join("\n", text);
         }
         else
         {
             _clock.FontSize = Math.Clamp(_settings.EffectiveHeightDip * 0.19, 9.5, 20);
-            _clock.Text = $"{now:HH:mm}\n{now:dd/MM}";
+            _clock.Text = string.Join("\n", text);
         }
         _clock.ToolTip = now.ToString("dddd dd MMMM yyyy");
         // La largeur du texte peut varier (date) : les segments multi-docks se remesurent.

@@ -130,6 +130,8 @@ public sealed class TaskbarSettings
     public bool ShowTime { get; set; } = true;
     /// <summary>Mode d'affichage du panneau paramètres rapides (cercle unique ou cartes séparées).</summary>
     public QuickSettingsMode QuickSettingsMode { get; set; } = QuickSettingsMode.Circle;
+    /// <summary>Le cercle Quick Settings s'affiche sur tous les moniteurs ; sinon écran principal uniquement.</summary>
+    public bool QuickSettingsShowOnAllMonitors { get; set; } = true;
     /// <summary>Mode d'affichage des icônes de la zone de notification (zone cachées ou toutes alignées).</summary>
     public HiddenIconsMode HiddenIconsMode { get; set; } = HiddenIconsMode.ShowHiddenArea;
     public TaskbarPosition Position { get; set; } = TaskbarPosition.Bottom;
@@ -185,6 +187,7 @@ public sealed class TaskbarSettings
             ShowDate = ShowDate,
             ShowTime = ShowTime,
             QuickSettingsMode = QuickSettingsMode,
+            QuickSettingsShowOnAllMonitors = QuickSettingsShowOnAllMonitors,
             HiddenIconsMode = HiddenIconsMode,
             ProfileSlug = ProfileSlug,
         };
@@ -224,6 +227,7 @@ public sealed class TaskbarSettings
         ShowDate = source.ShowDate;
         ShowTime = source.ShowTime;
         QuickSettingsMode = source.QuickSettingsMode;
+        QuickSettingsShowOnAllMonitors = source.QuickSettingsShowOnAllMonitors;
         HiddenIconsMode = source.HiddenIconsMode;
         ProfileSlug = source.ProfileSlug;
 

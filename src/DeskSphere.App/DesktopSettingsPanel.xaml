@@ -656,6 +656,13 @@
                                         <ComboBoxItem Content="{loc:Loc Taskbar_QuickSettings_Circle}" />
                                         <ComboBoxItem Content="{loc:Loc Taskbar_QuickSettings_Cards}" />
                                     </ComboBox>
+                                    <ComboBox x:Name="NotificationsQuickSettingsScopeCombo"
+                                              Style="{StaticResource Ds.Input.Combo}"
+                                              Margin="0,0,0,8"
+                                              SelectionChanged="NotificationsQuickSettingsScopeCombo_SelectionChanged">
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_QuickSettings_Scope_All}" />
+                                        <ComboBoxItem Content="{loc:Loc Taskbar_QuickSettings_Scope_Primary}" />
+                                    </ComboBox>
                                 </StackPanel>
                             </Border>
 

@@ -300,6 +300,8 @@
   <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>Panneau Paramètres rapides</value></data>
   <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>Cercle unique (tous les contrôles)</value></data>
   <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>Cartes séparées (réseau, son, batterie)</value></data>
+  <data name="Taskbar_QuickSettings_Scope_All" xml:space="preserve"><value>Tous les moniteurs</value></data>
+  <data name="Taskbar_QuickSettings_Scope_Primary" xml:space="preserve"><value>Écran principal uniquement</value></data>
   <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>Zone icônes cachées</value></data>
   <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>Afficher la zone icônes cachées (chevron)</value></data>
   <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>Afficher toutes les icônes alignées en zone de notification</value></data>

@@ -292,6 +292,8 @@
   <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>快速设置面板</value></data>
   <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>单个圆圈（所有控件）</value></data>
   <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>独立卡片（网络、声音、电池）</value></data>
+  <data name="Taskbar_QuickSettings_Scope_All" xml:space="preserve"><value>所有显示器</value></data>
+  <data name="Taskbar_QuickSettings_Scope_Primary" xml:space="preserve"><value>仅主屏幕</value></data>
   <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>隐藏图标区域</value></data>
   <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>显示隐藏图标区域（溢出符号）</value></data>
   <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>在通知区域显示所有对齐的图标</value></data>

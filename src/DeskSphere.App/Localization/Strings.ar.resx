@@ -292,6 +292,8 @@
   <data name="Taskbar_QuickSettingsMode" xml:space="preserve"><value>لوحة الإعدادات السريعة</value></data>
   <data name="Taskbar_QuickSettings_Circle" xml:space="preserve"><value>دائرة واحدة (جميع عناصر التحكم)</value></data>
   <data name="Taskbar_QuickSettings_Cards" xml:space="preserve"><value>بطاقات منفصلة (الشبكة والصوت والبطارية)</value></data>
+  <data name="Taskbar_QuickSettings_Scope_All" xml:space="preserve"><value>جميع الشاشات</value></data>
+  <data name="Taskbar_QuickSettings_Scope_Primary" xml:space="preserve"><value>شاشة رئيسية فقط</value></data>
   <data name="Taskbar_HiddenIconsMode" xml:space="preserve"><value>منطقة الأيقونات المخفية</value></data>
   <data name="Taskbar_HiddenIcons_HiddenArea" xml:space="preserve"><value>عرض منطقة الأيقونات المخفية (chevron)</value></data>
   <data name="Taskbar_HiddenIcons_AllIcons" xml:space="preserve"><value>عرض جميع الأيقونات محاذاة في منطقة الإشعارات</value></data>

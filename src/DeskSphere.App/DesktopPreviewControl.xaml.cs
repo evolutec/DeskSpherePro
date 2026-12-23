@@ -752,7 +752,7 @@ public partial class DesktopPreviewControl : UserControl
 
         // Icônes : mêmes jetons, ordre, taille et marges que la barre custom.
         double iconSize = CustomTaskbarWindow.GetIconSize(settings);
-        var trayIcons = ResolveTrayPreviewIcons();
+        var trayIcons = ResolveTrayPreviewIcons(settings);
         var trayPanel = BuildTrayPanel(trayIcons, isVertical);
         var clock = BuildClock(settings, thickness, isVertical);
         double contentWidth = isVertical ? thickness - 4 : resolvedLength - 16;
@@ -1023,9 +1023,12 @@ public partial class DesktopPreviewControl : UserControl
     private static TextBlock BuildClock(TaskbarSettings settings, double thickness, bool isVertical)
     {
         var now = DateTime.Now;
+        string timePart = settings.ShowTime ? now.ToString("HH:mm") : "";
+        string datePart = settings.ShowDate ? (isVertical ? now.ToString("dd/MM") : now.ToString("d")) : "";
+
         return new TextBlock
         {
-            Text = isVertical ? $"{now:HH:mm}\n{now:dd/MM}" : $"{now:HH:mm}\n{now:d}",
+            Text = string.Join("\n", new[] { timePart, datePart }.Where(s => s.Length > 0)),
             Foreground = Brushes.White,
             FontSize = 11.5,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1126,29 +1129,90 @@ public partial class DesktopPreviewControl : UserControl
     /// registre (snapshots PNG, sans UIA qui peut bloquer ~60 s si la barre native
     /// est masquée). Cache par signature pour ne pas réénumérer à chaque rafraîchissement.
     /// </summary>
-    private IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon> ResolveTrayPreviewIcons()
+    private IReadOnlyList<CustomTaskbarWindow.TrayPreviewIcon> ResolveTrayPreviewIcons(TaskbarSettings settings)
     {
-        var provider = _trayIconProvider?.Invoke();
-        if (provider is { Count: > 0 }) return provider;
-
         var result = new List<CustomTaskbarWindow.TrayPreviewIcon>();
-        foreach (var trayButton in GetTrayPreviewIcons())
+        ImageSource? deskSphereIcon = null;
+        var provider = _trayIconProvider?.Invoke();
+        if (provider is { Count: > 0 })
         {
-            var kind = CustomTaskbarWindow.ClassifyTrayButton(trayButton);
-            if (kind == CustomTaskbarWindow.TrayKind.Hidden) continue;
-            if (kind == CustomTaskbarWindow.TrayKind.Battery)
+            foreach (var icon in provider)
             {
-                result.Add(new CustomTaskbarWindow.TrayPreviewIcon(null, true));
-            }
-            else
-            {
-                result.Add(new CustomTaskbarWindow.TrayPreviewIcon(
-                    DecodeIconSnapshot(trayButton.IconSnapshot),
-                    false,
-                    CustomTaskbarWindow.FallbackGlyph(trayButton)));
+                switch (icon.SyntheticKind)
+                {
+                    case "chevron":
+                    case "qs":
+                        // Synthétiques live : remplacés ci-dessous selon les réglages en attente.
+                        break;
+                    case "desksphere":
+                        // Mémoriser le logo réel pour l'aperçu (l'icône système est masquée).
+                        deskSphereIcon = icon.Icon ?? deskSphereIcon;
+                        break;
+default:
+                        // En mode « cercle unique », les cartes réseau/son/
+                        // batterie sont remplacées par le bouton synthétique.
+                        if (settings.QuickSettingsMode == QuickSettingsMode.Circle
+                            && icon.Kind is CustomTaskbarWindow.TrayKind.Volume
+                                        or CustomTaskbarWindow.TrayKind.Battery
+                                        or CustomTaskbarWindow.TrayKind.Network)
+                            break;
+                        result.Add(icon);
+                        break;
+                    }
             }
         }
+        else
+        {
+            foreach (var trayButton in GetTrayPreviewIcons())
+            {
+                var kind = CustomTaskbarWindow.ClassifyTrayButton(trayButton);
+                if (kind == CustomTaskbarWindow.TrayKind.Hidden) continue;
+                if (settings.QuickSettingsMode == QuickSettingsMode.Circle
+                    && kind is CustomTaskbarWindow.TrayKind.Volume
+                            or CustomTaskbarWindow.TrayKind.Battery
+                            or CustomTaskbarWindow.TrayKind.Network)
+                    continue;
+                if (kind == CustomTaskbarWindow.TrayKind.Battery)
+                {
+                    result.Add(new CustomTaskbarWindow.TrayPreviewIcon(null, true));
+                }
+                else
+                {
+                    result.Add(new CustomTaskbarWindow.TrayPreviewIcon(
+                        DecodeIconSnapshot(trayButton.IconSnapshot),
+                        false,
+                        CustomTaskbarWindow.FallbackGlyph(trayButton)));
+                }
+            }
+        }
+
+        // Synthétiques selon les RÉGLAGES EN ATTENTE (pas l'état appliqué).
+        if (settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea)
+            result.Add(new CustomTaskbarWindow.TrayPreviewIcon(null, false, "⌃"));
+        if (settings.QuickSettingsMode == QuickSettingsMode.Circle)
+            result.Add(new CustomTaskbarWindow.TrayPreviewIcon(null, false, "⚪"));
+        if (settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea)
+            result.Add(new CustomTaskbarWindow.TrayPreviewIcon(deskSphereIcon ?? LoadDeskSphereIcon(), false, null));
+
         return result;
+    }
+
+    private static ImageSource? _deskSphereIcon;
+
+    private static ImageSource? LoadDeskSphereIcon()
+    {
+        if (_deskSphereIcon is not null) return _deskSphereIcon;
+        try
+        {
+            var bmp = new BitmapImage(new Uri("pack://application:,,,/Resources/icon.png", UriKind.Absolute));
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            _deskSphereIcon = bmp;
+        }
+        catch
+        {
+            _deskSphereIcon = null;
+        }
+        return _deskSphereIcon;
     }
 
     /// <summary>

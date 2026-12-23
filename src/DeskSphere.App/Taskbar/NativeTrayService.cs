@@ -22,6 +22,9 @@ public sealed record TrayButtonInfo(string Name, string ClassName, PixelRect Phy
     /// <summary>L'icône vient uniquement du registre (pas de bouton UIA trouvé) : pas de capture DWM possible, clic par repli synthétique.</summary>
     public bool IsRegistryOnly { get; init; }
 
+    /// <summary>Bouton issu de la fenêtre de débordement (icônes cachées), pas de la barre visible.</summary>
+    public bool IsOverflow { get; init; }
+
     /// <summary>PNG IconSnapshot registre, quand l'icône ne vient que du registre (sinon capture/PrintWindow dégradée).</summary>
     public byte[]? IconSnapshot { get; init; }
 }
@@ -279,7 +282,7 @@ public static class NativeTrayService
                         if (GetWindowRect(overflowWindow, out Rect overflowBounds))
                             overflowRect = new PixelRect(overflowBounds.Left, overflowBounds.Top, overflowBounds.Right, overflowBounds.Bottom);
                         var relative = RelativeTo(physical, overflowRect);
-                        result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, overflowWindow), element));
+                        result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, overflowWindow) { IsOverflow = true }, element));
                     }
                     catch { /* élément disparu pendant l'énumération */ }
                 }
