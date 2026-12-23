@@ -178,7 +178,7 @@ public sealed class RegistryTrayService : IDisposable
             if (braceEnd > 0)
             {
                 var guid = exePath.Substring(1, braceEnd - 1);
-                if (_guidFolderMap.Value.TryGetValue(guid, out var folderPath))
+                if (_guidFolderMap.Value.TryGetValue("{" + guid + "}", out var folderPath))
                 {
                     var rest = exePath.Substring(braceEnd + 1);
                     return folderPath + rest;

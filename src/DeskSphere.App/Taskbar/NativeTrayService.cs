@@ -4,6 +4,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.IO;
+using System.Windows.Media.Imaging;
 using System.Windows.Automation;
 using DeskSphere.Core;
 using DeskSphere.Core.Taskbar;
@@ -17,7 +19,7 @@ namespace DeskSphere.App.Taskbar;
 /// éléments `SystemTray.*`. Le rect physique du bouton sert de source aux miniatures
 /// DWM de la barre DeskSphere ; l'activation se fait par pattern Invoke/Toggle.
 /// </summary>
-public sealed record TrayButtonInfo(string Name, string ClassName, PixelRect PhysicalRect, PixelRect SourceRectRelative, IntPtr SourceHandle, string? ExecutablePath = null, int? IsPromoted = null)
+public sealed record TrayButtonInfo(string Name, string ClassName, PixelRect PhysicalRect, PixelRect SourceRectRelative, IntPtr SourceHandle, string? ExecutablePath = null, int? IsPromoted = null, int? ProcessId = null)
 {
     /// <summary>L'icône vient uniquement du registre (pas de bouton UIA trouvé) : pas de capture DWM possible, clic par repli synthétique.</summary>
     public bool IsRegistryOnly { get; init; }
@@ -71,6 +73,129 @@ public static class NativeTrayService
 
     /// <summary>Vérifie si le registre contient des données de zone de notification.</summary>
     public static bool HasRegistryTrayData() => _registry.Value.HasData();
+
+    /// <summary>Résout le chemin exe d'une icône de zone de notification par son nom
+    /// d'affichage, en cherchant dans les entrées du registre.</summary>
+    public static string? ResolveExecutablePathByName(string iconName)
+    {
+        if (string.IsNullOrWhiteSpace(iconName)) return null;
+        try
+        {
+            foreach (var reg in _registry.Value.Enumerate())
+            {
+                // Match 1 : nom d'affichage du registre == nom de l'icône
+                if (!string.IsNullOrWhiteSpace(reg.DisplayName) &&
+                    string.Equals(reg.DisplayName, iconName, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(reg.ExecutablePath))
+                    return reg.ExecutablePath;
+
+                // Match 2 : nom de l'exécutable (sans extension) == nom de l'icône
+                // (ex : registry DisplayName vide, mais ExecutablePath = "...\LM Studio.exe")
+                if (!string.IsNullOrWhiteSpace(reg.ExecutablePath))
+                {
+                    var exeName = System.IO.Path.GetFileNameWithoutExtension(reg.ExecutablePath.Trim());
+                    if (!string.IsNullOrWhiteSpace(exeName) &&
+                        string.Equals(exeName, iconName, StringComparison.OrdinalIgnoreCase))
+                        return reg.ExecutablePath;
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>Snapshot registre décodé, indexé pour l'association icône → exe.</summary>
+    public sealed record RegistryIconEntry(RegistryTrayIcon Icon, BitmapSource Snapshot);
+
+    /// <summary>Décode les snapshots PNG du registre (copie défensive, figés).</summary>
+    private static BitmapSource? DecodeSnapshot(byte[]? snapshot)
+    {
+        if (snapshot is not { Length: > 0 }) return null;
+        try
+        {
+            using var ms = new MemoryStream(snapshot);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = ms;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Construit l'index registre (exe + PNG) pour résoudre les icônes
+    /// dont le nom d'affichage est vide ou localisé.</summary>
+    public static IReadOnlyList<RegistryIconEntry> BuildRegistryIconIndex()
+    {
+        var list = new List<RegistryIconEntry>();
+        try
+        {
+            foreach (var reg in _registry.Value.Enumerate())
+            {
+                if (string.IsNullOrWhiteSpace(reg.ExecutablePath)) continue;
+                if (reg.IconSnapshot is not { Length: > 0 }) continue;
+                var snapshot = DecodeSnapshot(reg.IconSnapshot);
+                if (snapshot is null) continue;
+                list.Add(new RegistryIconEntry(reg, snapshot));
+            }
+            FileLog.Write("taskbar", $"Index registre icones : {list.Count} entrees ({string.Join(", ", list.Select(e => e.Icon.Name))})");
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Index icônes registre échoué : {ex.Message}");
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Résout l'exe d'une icône : d'abord par nom, puis par comparaison de rendu
+    /// avec les snapshots registre (utile quand le nom UIA est vide/localisé et
+    /// que <c>InitialTooltip</c> est vide, comme pour certaines apps Electron).
+    /// </summary>
+    public static string? ResolveExecutablePathForIcon(
+        BitmapSource? icon,
+        IReadOnlyList<RegistryIconEntry> index,
+        string? fallbackName)
+    {
+        string? byName = ResolveExecutablePathByName(fallbackName ?? "");
+        if (!string.IsNullOrWhiteSpace(byName)) return byName;
+        if (icon is null) return null;
+
+        BitmapSource source = icon;
+        if (icon is System.Windows.Freezable freezable && !freezable.IsFrozen)
+            freezable.Freeze();
+
+        string? bestPath = null;
+        double best = double.MaxValue;
+        double second = double.MaxValue;
+
+        foreach (var entry in index)
+        {
+            double score = TrayIconMatcher.Score(source, entry.Snapshot);
+            if (score < best)
+            {
+                second = best;
+                best = score;
+                bestPath = entry.Icon.ExecutablePath;
+            }
+            else if (score < second)
+            {
+                second = score;
+            }
+        }
+
+        if (bestPath is not null && best <= 24 && second > best + 15)
+            return bestPath;
+
+        if (index.Count > 0)
+            FileLog.Write("taskbar", $"Résolution icône '{fallbackName}' : aucun snaphot fiable (meilleur={best:0.0}, second={second:0.0}, index={index.Count})");
+        return null;
+    }
 
     /// <summary>Active le bouton (Invoke, sinon Toggle). Retourne false si aucun pattern n'est disponible.</summary>
     public static bool Invoke(TrayButtonInfo button, PixelRect monitorPx)
@@ -240,7 +365,7 @@ public static class NativeTrayService
                 // tombe sur le fragment cliqué via le centre du rect.
                 // Source DWM et clic synthétique = Shell_TrayWnd (top-level) : les
                 // coordonnées doivent donc être relatives à sa fenêtre, pas à l'enfant XAML.
-                result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, trayWindow), element));
+                result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, trayWindow, ProcessId: current.ProcessId), element));
             }
             catch { /* élément disparu pendant l'énumération */ }
         }
@@ -282,7 +407,7 @@ public static class NativeTrayService
                         if (GetWindowRect(overflowWindow, out Rect overflowBounds))
                             overflowRect = new PixelRect(overflowBounds.Left, overflowBounds.Top, overflowBounds.Right, overflowBounds.Bottom);
                         var relative = RelativeTo(physical, overflowRect);
-                        result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, overflowWindow) { IsOverflow = true }, element));
+                        result.Add(new LocatedButton(new TrayButtonInfo(name, className, physical, relative, overflowWindow, ProcessId: current.ProcessId) { IsOverflow = true }, element));
                     }
                     catch { /* élément disparu pendant l'énumération */ }
                 }
@@ -418,4 +543,83 @@ public static class NativeTrayService
     private static readonly IntPtr HwndTopmost = new(-1);
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpShowWindow = 0x0040;
+    private const uint SwpHideWindow = 0x0080;
+
+    /// <summary>Affiche le menu contextuel natif d'une icône cachée de la zone de
+    /// notification (popup de débordement fermée). L'icône reste affichée en ligne,
+    /// seule son menu contextuel natif s'affiche via IUIAutomationElement3.ShowContextMenu().</summary>
+    public static bool ShowOverflowIconContextMenu(PixelRect monitorPx, string iconName)
+    {
+        try
+        {
+            FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: debut pour {iconName}");
+            IntPtr overflowWindow = FindOverflowWindow(monitorPx);
+            FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: overflowWindow={(overflowWindow == IntPtr.Zero ? "NULL" : overflowWindow.ToString())}");
+            if (overflowWindow == IntPtr.Zero) return false;
+
+            var automationType = Type.GetTypeFromProgID("UIAutomationClient.CUIAutomation");
+            FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: automationType={(automationType == null ? "NULL" : automationType.Name)}");
+            if (automationType == null) return false;
+            dynamic automation = Activator.CreateInstance(automationType);
+
+            dynamic root = automation.ElementFromHandle(overflowWindow.ToInt64());
+            var condition = automation.CreateTrueCondition();
+            dynamic descendants = root.FindAll(4, condition);
+            FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: descendants.Count={descendants.Count}");
+
+            int found = 0;
+            foreach (dynamic element in descendants)
+            {
+                try
+                {
+                    string name = element.Current.Name ?? "";
+                    if (!string.IsNullOrEmpty(name)) found++;
+                    if (string.Equals(name, iconName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: element trouve pour {iconName}, appel ShowContextMenu()");
+                        element.ShowContextMenu();
+                        FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: ShowContextMenu() appele pour {iconName}");
+                        return true;
+                    }
+                }
+                catch { /* élément inaccessible */ }
+            }
+
+            // Fallback Windows 11 : la fenetre overflow est une ile XAML cachee.
+            // ShowContextMenu() peut echouer sur fenetre cachee : on l'affiche
+            // brièvement (quelques ms, quasi-invisible), on invoque le menu, puis on la recache.
+            FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: element non trouve parmi {found} elements nommes, tentative fallback ShowWindowAsync");
+            try
+            {
+                SetWindowPos(overflowWindow, HwndTopmost, 0, 0, 0, 0, SwpShowWindow | SwpNoActivate);
+                System.Threading.Thread.Sleep(30);
+                foreach (dynamic element in descendants)
+                {
+                    try
+                    {
+                        string name = element.Current.Name ?? "";
+                        if (string.Equals(name, iconName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            element.ShowContextMenu();
+                            FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: ShowContextMenu() (fallback) appele pour {iconName}");
+                            SetWindowPos(overflowWindow, IntPtr.Zero, 0, 0, 0, 0, SwpHideWindow | SwpNoActivate);
+                            return true;
+                        }
+                    }
+                    catch { }
+                }
+                SetWindowPos(overflowWindow, IntPtr.Zero, 0, 0, 0, 0, SwpHideWindow | SwpNoActivate);
+            }
+            catch (Exception ex2)
+            {
+                FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: fallback exception : {ex2.Message}");
+            }
+            return false;
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"ShowOverflowIconContextMenu: exception : {ex.Message}");
+            return false;
+        }
+    }
 }

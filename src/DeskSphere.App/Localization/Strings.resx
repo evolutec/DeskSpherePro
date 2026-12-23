@@ -315,6 +315,7 @@
   <data name="Taskbar_PinnedAddedFormat" xml:space="preserve"><value>Pinned: {0}</value></data>
   <data name="Taskbar_UnpinnedFormat" xml:space="preserve"><value>Unpinned: {0}</value></data>
   <data name="Taskbar_OpenApp" xml:space="preserve"><value>Open</value></data>
+  <data name="Taskbar_ContextMenu" xml:space="preserve"><value>Context menu</value></data>
   <data name="Taskbar_PinApp" xml:space="preserve"><value>Pin to the DeskSphere taskbar</value></data>
   <data name="Taskbar_UnpinApp" xml:space="preserve"><value>Unpin from the DeskSphere taskbar</value></data>
   <data name="Taskbar_MinimizeWindow" xml:space="preserve"><value>Minimize window</value></data>

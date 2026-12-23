@@ -51,8 +51,29 @@ public static class TrayIconCapture
         }
     }
 
-    /// <summary>Rogne le bitmap tray complet au rectangle physique du bouton (coordonnées écran).</summary>
-    public static BitmapSource? Crop(BitmapSource trayBitmap, PixelRect physicalRect, IntPtr trayWindow)
+/// <summary>
+/// Rogne une capture d'écran (coordonnées physiques écran) au rectangle d'un
+/// bouton tray. Utilisé pour les icônes de débordement quand PrintWindow sur
+/// la fenêtre XAML renvoie une surface vide.
+/// </summary>
+public static BitmapSource? CropFromScreen(BitmapSource screen, PixelRect physicalRect)
+{
+    if (screen is null) return null;
+    int x = Math.Clamp(physicalRect.Left, 0, Math.Max(0, screen.PixelWidth - 1));
+    int y = Math.Clamp(physicalRect.Top, 0, Math.Max(0, screen.PixelHeight - 1));
+    int w = Math.Clamp(physicalRect.Width, 1, screen.PixelWidth - x);
+    int h = Math.Clamp(physicalRect.Height, 1, screen.PixelHeight - y);
+    if (w <= 0 || h <= 0) return null;
+    try
+    {
+        var cropped = new CroppedBitmap(screen, new Int32Rect(x, y, w, h));
+        return CenterSquare(cropped);
+    }
+    catch { return null; }
+}
+
+/// <summary>Rogne le bitmap tray complet au rectangle physique du bouton (coordonnées écran).</summary>
+public static BitmapSource? Crop(BitmapSource trayBitmap, PixelRect physicalRect, IntPtr trayWindow)
     {
         if (!GetWindowRect(trayWindow, out Rect tray)) return null;
         int x = Math.Clamp(physicalRect.Left - tray.Left, 0, Math.Max(0, trayBitmap.PixelWidth - 1));

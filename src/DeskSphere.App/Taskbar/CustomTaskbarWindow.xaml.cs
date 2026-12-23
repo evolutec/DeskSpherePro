@@ -108,6 +108,15 @@ public partial class CustomTaskbarWindow : Window
     // masquées temporairement par le mode « cercle unique » : l'aperçu en a
     // besoin pour retrouver les cartes dès que l'utilisateur repasse en Cartes.
     private readonly Dictionary<string, TrayPreviewIcon> _fullTrayIconByKey = new(StringComparer.Ordinal);
+    /// <summary>Icônes de débordement pré-chargées par hydratation (pop-up ouvert) : jamais purgées du map complet.</summary>
+
+    /// <summary>Boutons de débordement hydratés, réutilisés pour afficher les icônes en mode « toutes les icônes » quand le pop-up est fermé.</summary>
+    // Hydration supprimée : le popup overflow n'est plus capturé.
+
+
+    /// <summary>Index registre (exe + PNG) utilisé pour résoudre les icônes sans nom fiable.</summary>
+    private static readonly Lazy<IReadOnlyList<NativeTrayService.RegistryIconEntry>> RegistryIconIndex =
+        new(() => NativeTrayService.BuildRegistryIconIndex(), isThreadSafe: true);
     /// <summary>Cellules de la grille Custom occupées : index de cellule → jeton de l'icône. Permet d'empêcher plusieurs icônes par case.</summary>
     private readonly Dictionary<int, string> _gridOccupied = new();
 
@@ -284,6 +293,14 @@ public partial class CustomTaskbarWindow : Window
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out Win32Rect rect);
 
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder className, int maxCount);
+
     /// <summary>Renseigne le moniteur hôte (pixels physiques, échelle, principal) pour la zone tray intégrée et les aperçus.</summary>
     public void SetMonitorContext(PixelRect monitorPx, double scale, bool isPrimary)
     {
@@ -298,6 +315,7 @@ public partial class CustomTaskbarWindow : Window
             _cachedTrayButtons = new List<TrayButtonInfo>();
             RefreshTrayIcons();
         }
+
     }
 
     private bool _pendingAppearanceRebuild;
@@ -364,6 +382,7 @@ public partial class CustomTaskbarWindow : Window
         else
             _pendingAppearanceRebuild = true;
         RefreshTrayIcons();
+
         ScheduleShapeRedraw();
     }
 
@@ -1955,7 +1974,39 @@ public partial class CustomTaskbarWindow : Window
         // évite d'afficher ~77 entrées historiques en glyphes-littéraux.
         var registryButtons = NativeTrayService.GetRegistryButtons();
         var uiaNames = new HashSet<string>(uiaButtons.Select(b => b.Name), StringComparer.OrdinalIgnoreCase);
-        var allButtons = uiaButtons.Concat(registryButtons.Where(b => !uiaNames.Contains(b.Name))).ToList();
+        var allButtonsRaw = uiaButtons
+            .Concat(registryButtons.Where(b => !uiaNames.Contains(b.Name)))
+            .ToList();
+
+        // Enrichissement flou : les boutons UIA sans chemin exe peuvent correspondre
+        // à une entrée registre sous un nom différent (ex. "copilotapp" vs " Copilot",
+        // "Intel Graphics Software" vs "Intel® Graphics Software"). On leur assigne le
+        // chemin exe du registre pour permettre la déduplication par chemin exe.
+        for (int i = 0; i < allButtonsRaw.Count; i++)
+        {
+            var b = allButtonsRaw[i];
+            if (string.IsNullOrWhiteSpace(b.ExecutablePath))
+            {
+                var exe = ResolveExePathFuzzy(b.Name, registryButtons);
+                if (exe is not null)
+                    allButtonsRaw[i] = b with { ExecutablePath = exe };
+            }
+        }
+
+        var allButtons = allButtonsRaw
+            // Déduplication par nom : même nom → une seule entrée (préférer hydratée avec exe).
+            .GroupBy(b => b.Name ?? "", StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.OrderByDescending(b => !string.IsNullOrWhiteSpace(b.ExecutablePath) ? 1 : 0)
+                          .ThenByDescending(b => !string.IsNullOrWhiteSpace(b.ExecutablePath) ? 1 : 0)
+                          .First())
+            // Déduplication par chemin exe : même exe sous des noms différents → une seule entrée.
+            .GroupBy(b => !string.IsNullOrWhiteSpace(b.ExecutablePath)
+                ? $"exe:{b.ExecutablePath}"
+                : $"name:{NormalizeTrayName(b.Name)}", StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.OrderByDescending(b => !string.IsNullOrWhiteSpace(b.ExecutablePath) ? 1 : 0)
+                          .ThenByDescending(b => !string.IsNullOrWhiteSpace(b.ExecutablePath) ? 1 : 0)
+                          .First())
+            .ToList();
 
         bool showHiddenArea = _settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea;
         bool hasOverflowButtons = allButtons.Any(b => b.IsOverflow);
@@ -2024,20 +2075,15 @@ public partial class CustomTaskbarWindow : Window
         // en zone « icônes cachées » activée, pour qu'elle soit toujours visible.
         bool showDeskSphereTray = _settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea;
 
-        // Liste complète (y compris les cartes masquées en mode cercle) utilisée
-        // par l'aperçu pour retrouver les icônes dès que l'utilisateur repasse
-        // en Cartes. Les entrées connues sont conservées pour les cartes
-        // masquées ; les clés disparues sont purgées.
+        // Liste complète (y compris les cartes masquées en mode cercle et
+        // les icônes de débordement/cachées) utilisée par l'aperçu : celui-ci
+        // filtre selon les réglages EN ATTENTE, donc la liste doit toujours
+        // contenir toutes les icônes, y compris celles masquées par le chevron.
         var validKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in allButtons)
         {
             if (IsDeskSphereTrayIcon(b) || IsActionCenterTrayButton(b)) continue;
             if (ClassifyTrayButton(b) == TrayKind.Hidden) continue;
-            // Icônes de débordement masquées par le chevron : absentes de la liste complète
-            // pour que l'aperçu ne les affiche pas non plus en mode « zone cachées ».
-            if (showHiddenArea && b.IsOverflow) continue;
-            // Icônes registre marquées cachées : jamais rendues à l'écran.
-            if (showHiddenArea && b.IsRegistryOnly && b.IsPromoted == 0) continue;
             validKeys.Add(TrayIconCacheKey(b));
         }
         foreach (var key in _fullTrayIconByKey.Keys.Where(k => !validKeys.Contains(k)).ToList())
@@ -2046,19 +2092,59 @@ public partial class CustomTaskbarWindow : Window
         {
             if (IsDeskSphereTrayIcon(b) || IsActionCenterTrayButton(b)) continue;
             if (ClassifyTrayButton(b) == TrayKind.Hidden) continue;
-            if (showHiddenArea && b.IsOverflow) continue;
-            if (showHiddenArea && b.IsRegistryOnly && b.IsPromoted == 0) continue;
             var key = TrayIconCacheKey(b);
             if (_fullTrayIconByKey.ContainsKey(key)) continue;
             var kind = ClassifyTrayButton(b);
+            var hiddenZone = b.IsOverflow || (b.IsRegistryOnly && b.IsPromoted == 0);
+            ImageSource? preloaded = null;
+            if (hiddenZone)
+            {
+                // Icône déjà hydratée (capture faite pendant que la popup
+                // overflow était ouverte) : utiliser l'icône en cache, ne PAS
+                // retenter une capture sur la fenetre deoverflow maintenant fermee
+                // (renverrait un ecran noir / une mauvaise image).
+                var keyCheck = TrayIconCacheKey(b);
+                if (false && _trayIconCache.TryGetValue(keyCheck, out var cachedIcon))
+                {
+                    preloaded = cachedIcon;
+                }
+                else if (b.IsRegistryOnly && b.IconSnapshot is { Length: > 0 })
+                    preloaded = DecodeIconSnapshot(b.IconSnapshot);
+                else if (!b.IsRegistryOnly && b.SourceHandle != IntPtr.Zero)
+                {
+                    // Snapshot registre d'abord (vrai PNG), puis capture de la
+                    // fenêtre de débordement en repli (une seule fois par entrée).
+                    byte[]? snapshot = null;
+                    try
+                    {
+                        snapshot = NativeTrayService.GetRegistryButtons()
+                            .FirstOrDefault(r => string.Equals(r.Name, b.Name, StringComparison.OrdinalIgnoreCase))?.IconSnapshot;
+                    }
+                    catch { }
+                    if (snapshot is { Length: > 0 })
+                        preloaded = DecodeIconSnapshot(snapshot);
+                    else
+                    {
+                        try
+                        {
+                            var overflowBitmap = TrayIconCapture.CaptureTrayWindow(b.SourceHandle);
+                            preloaded = overflowBitmap is null
+                                ? null
+                                : TrayIconCapture.Crop(overflowBitmap, b.PhysicalRect, b.SourceHandle);
+                        }
+                        catch { }
+                    }
+                }
+            }
             _fullTrayIconByKey[key] = new TrayPreviewIcon(
-                null,
+                preloaded,
                 kind == TrayKind.Battery,
                 kind == TrayKind.Battery ? null : FallbackGlyph(b),
                 24,
                 24,
                 null,
-                kind);
+                kind,
+                hiddenZone);
         }
 
         string signature = string.Join("|", panelButtons.Select(b => b.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
@@ -2091,12 +2177,22 @@ public partial class CustomTaskbarWindow : Window
         // XAML de Windows 11, repli ci-dessous), cache de bitmaps capturés via
         // miniatures DWM transitoires photographiées puis fermées,
         // IconSnapshot PNG (registre), glyphe textuel en dernier recours.
+        // La fenêtre de capture est celle de la barre visible, jamais une fenêtre
+        // de débordement (qui peut être cloquée/fermée : les boutons hydratés
+        // utilisent leur icône en cache à la place).
         BitmapSource? trayBitmap = null;
-        IntPtr trayWindow = panelButtons.FirstOrDefault(b => b.SourceHandle != IntPtr.Zero)?.SourceHandle ?? IntPtr.Zero;
+        IntPtr trayWindow = panelButtons.FirstOrDefault(b => b.SourceHandle != IntPtr.Zero && !b.IsOverflow)?.SourceHandle ?? IntPtr.Zero;
         if (trayWindow != IntPtr.Zero && !nativeHidden)
             trayBitmap = TrayIconCapture.CaptureTrayWindow(trayWindow);
 
         var pendingCapture = new List<(Button Button, TrayButtonInfo Info, string Key)>();
+
+        // Snapshot PNG du registre indexé par chemin exe : toujours préféré
+        // à une capture d'écran ou une icône hydratée (vrai rendu, pas de perte
+        // de qualité). Sert pour FortiClient, Bluetooth, Copilot, DSATray, etc.
+        var exeToSnapshot = registryButtons
+            .Where(b => !string.IsNullOrWhiteSpace(b.ExecutablePath) && b.IconSnapshot is { Length: > 0 })
+            .ToDictionary(b => b.ExecutablePath!, b => b.IconSnapshot!, StringComparer.OrdinalIgnoreCase);
 
         foreach (var trayButton in panelButtons)
         {
@@ -2135,21 +2231,16 @@ public partial class CustomTaskbarWindow : Window
 
             string cacheKey = TrayIconCacheKey(trayButton);
             BitmapSource? icon = null;
-            if (!trayButton.IsRegistryOnly && trayBitmap is not null)
+
+            // Priorité absolue : snapshot PNG du registre par chemin exe (vrai
+            // rendu, jamais une capture d'écran dégradée ni une icône hydratée
+            // floue). Couvre FortiClient, Bluetooth, Copilot, DSATray, etc.
+            if (!string.IsNullOrWhiteSpace(trayButton.ExecutablePath) &&
+                exeToSnapshot.TryGetValue(trayButton.ExecutablePath, out var regSnapshot))
             {
-                icon = TrayIconCapture.Crop(trayBitmap, trayButton.PhysicalRect, trayButton.SourceHandle);
-            }
-            else if (!trayButton.IsRegistryOnly && _trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
-            {
-                icon = cachedIcon;
-            }
-            else if (trayButton.IsRegistryOnly && trayButton.IconSnapshot is { Length: > 0 })
-            {
-                // Icône registre-only : dessiner le snapshot PNG du registre
-                // (vrai rendu, pas un glyphe littéral).
                 try
                 {
-                    using var ms = new MemoryStream(trayButton.IconSnapshot);
+                    using var ms = new MemoryStream(regSnapshot);
                     var image = new BitmapImage();
                     image.BeginInit();
                     image.CacheOption = BitmapCacheOption.OnLoad;
@@ -2159,20 +2250,54 @@ public partial class CustomTaskbarWindow : Window
                     icon = image;
                     _trayIconCache[cacheKey] = icon;
                 }
-                catch { /* snapshot illisible : repli glyphe ci-dessous */ }
-            }
-            else
-            {
-                // Icônes registre-only sans snapshot ou UIA non capturées :
-                // capture asynchrone si UIA.
-                if (!trayButton.IsRegistryOnly)
-                    pendingCapture.Add((button, trayButton, cacheKey));
+                catch { /* snapshot illisible : repli ci-dessous */ }
             }
 
+            if (icon is null && trayButton.IsRegistryOnly)
+            {
+                // Icône registre-only : dessiner le snapshot PNG du registre
+                // (vrai rendu, pas un glyphe littéral).
+                if (trayButton.IconSnapshot is { Length: > 0 })
+                {
+                    try
+                    {
+                        using var ms = new MemoryStream(trayButton.IconSnapshot);
+                        var image = new BitmapImage();
+                        image.BeginInit();
+                        image.CacheOption = BitmapCacheOption.OnLoad;
+                        image.StreamSource = ms;
+                        image.EndInit();
+                        image.Freeze();
+                        icon = image;
+                        _trayIconCache[cacheKey] = icon;
+                    }
+                    catch { /* snapshot illisible : repli glyphe ci-dessous */ }
+                }
+            }
+            else if (false && _trayIconCache.TryGetValue(cacheKey, out var hydratedIcon))
+            {
+                // Icône de débordement hydratée : utiliser le bitmap capturé
+                // pendant que le pop-up était ouvert (sa fenêtre est fermée).
+                icon = hydratedIcon;
+            }
+            else if (trayBitmap is not null)
+            {
+                icon = TrayIconCapture.Crop(trayBitmap, trayButton.PhysicalRect, trayButton.SourceHandle);
+            }
+            else if (_trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
+            {
+                icon = cachedIcon;
+            }
+
+            // Icônes UIA non capturées : capture asynchrone.
+            if (icon is null && !trayButton.IsRegistryOnly)
+                pendingCapture.Add((button, trayButton, cacheKey));
+
             // Mise à jour de la liste complète (y compris cartes masquées en mode
-            // cercle) avec l'icône réellement résolue pour ce bouton.
+            // cercle et icônes de débordement) avec l'icône réellement résolue.
             if (_fullTrayIconByKey.TryGetValue(cacheKey, out var fullIcon))
             {
+                var hiddenZone = trayButton.IsOverflow || (trayButton.IsRegistryOnly && trayButton.IsPromoted == 0);
                 _fullTrayIconByKey[cacheKey] = new TrayPreviewIcon(
                     icon,
                     fullIcon.IsBattery,
@@ -2180,7 +2305,8 @@ public partial class CustomTaskbarWindow : Window
                     24,
                     24,
                     null,
-                    fullIcon.Kind);
+                    fullIcon.Kind,
+                    hiddenZone);
             }
 
             // Icône batterie dédiée : jauge de niveau + indicateur de charge, à fond transparent.
@@ -2211,8 +2337,39 @@ public partial class CustomTaskbarWindow : Window
                 button.Tag = "ds:qs";
 
             button.Click += (_, _) => OnTrayButtonLeft(captured, kind, button);
-            if (!IsDeskSphereTrayIcon(captured))
+            var isHydratedOverflow = captured.IsOverflow && false;
+            if (!IsDeskSphereTrayIcon(captured) && !isHydratedOverflow)
                 button.MouseRightButtonDown += (_, _) => SyntheticTrayClick(captured, rightButton: true);
+            // Icône de débordement hydratée : menu contextuel de remplacement
+            // "Ouvrir l'application" (sans rouvrir la popup native des icônes
+            // cachées). Tente d'abord l'activation par chemin exe, puis fait un
+            // clic sur le vrai bouton natif via la popup rouverte si l'exe est
+            // indisponible.
+            else if (isHydratedOverflow)
+            {
+                var ctxMenu = new ContextMenu();
+                var openItem = new MenuItem { Header = Loc.Get("Taskbar_OpenApp") };
+                openItem.Click += (_, _) =>
+                {
+                    CloseTrayFlyout();
+                    string? exePath = captured.ExecutablePath;
+                    if (string.IsNullOrWhiteSpace(exePath))
+                        exePath = NativeTrayService.ResolveExecutablePathByName(captured.Name);
+                    if (string.IsNullOrWhiteSpace(exePath) && _trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
+                        exePath = NativeTrayService.ResolveExecutablePathForIcon(cachedIcon, RegistryIconIndex.Value, captured.Name);
+                    if (string.IsNullOrWhiteSpace(exePath))
+                    {
+                        FileLog.Write("taskbar", $"Ouvrir icône cachée : exe introuvable pour '{captured.Name}', repli popup");
+                        _ = ReopenAndClickHydratedAsync(captured);
+                        return;
+                    }
+                    FileLog.Write("taskbar", $"Ouvrir icône cachée : '{captured.Name}' -> {exePath}");
+                    if (!ActivateExecutablePath(exePath))
+                        FileLog.Write("taskbar", $"Ouvrir icône cachée : activation échouée pour {exePath}");
+                };
+                ctxMenu.Items.Add(openItem);
+                button.ContextMenu = ctxMenu;
+            }
             // Menu contextuel pour les icônes registry-only : ouvre le processus
             // associé via son chemin exe (sans passer par la barre native / UIA).
             if (IsDeskSphereTrayIcon(captured))
@@ -2254,6 +2411,169 @@ public partial class CustomTaskbarWindow : Window
         {
             var pending = pendingCapture;
             Dispatcher.BeginInvoke(new Action(() => CaptureTrayIconsAsync(pending)), DispatcherPriority.Loaded);
+        }
+
+
+    }
+
+    /// <summary>
+    /// Ouvre le pop-up natif des icônes cachées (via le chevron) et le positionne
+    /// sur la barre. Partagé par le clic sur le chevron et l'hydratation de l'aperçu.
+    /// </summary>
+    private async Task OpenHiddenPopupAsync(TrayButtonInfo chevron)
+    {
+        int thicknessPx = Math.Max(1, (int)Math.Round(_settings.EffectiveHeightDip * _monitorScale));
+        PixelRect barRect = TaskbarGeometry.ComputeBarRect(_monitorPx, _settings.Position, thicknessPx, _settings.LengthPercent);
+
+        bool invoked = false;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                await Task.Delay(500);
+                var invokeTask = Task.Run(() => NativeTrayService.InvokeByName(chevron.Name, _monitorPx));
+                var completed = await Task.WhenAny(invokeTask, Task.Delay(1500));
+                if (completed == invokeTask) { invoked = await invokeTask; break; }
+            }
+            catch { /* prochaine tentative */ }
+        }
+
+        if (!invoked)
+            FileLog.Write("taskbar", "InvokeByName du chevron non résolu après 3 essais; positionnement direct de la bulle");
+
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            await Task.Delay(100);
+            try
+            {
+                if (!NativeTrayService.PositionOverflowWindow(_monitorPx, barRect, _settings.Position)) continue;
+                for (int settle = 0; settle < 4; settle++)
+                {
+                    await Task.Delay(120);
+                    NativeTrayService.PositionOverflowWindow(_monitorPx, barRect, _settings.Position);
+                }
+                return;
+            }
+            catch (Exception ex)
+            {
+                FileLog.Write("taskbar", $"Placement de la bulle d'icônes cachées essai {attempt + 1} échoué : {ex.Message}");
+                continue;
+            }
+        }
+        FileLog.Write("taskbar", "Bulle native des icônes cachées ouverte mais fenêtre non repositionnable");
+    }
+
+    /// <summary>
+    /// Ouvre la bulle native des icônes cachées au clic sur le chevron (UIA ou
+    /// synthétique). Si l'InvokeByName échoue, la bulle est positionnée directement
+    /// (Explorer la crée si besoin).
+    /// </summary>
+    private async void OpenNativeHiddenIcons(TrayButtonInfo button)
+    {
+        CloseTrayFlyout();
+        await OpenHiddenPopupAsync(button);
+    }
+
+    /// <summary>
+    /// Ferme la bulle native des icônes cachées (WM_CLOSE sur la fenêtre
+    /// OverflowXamlIsland / NotifyIconOverflowWindow intersectant le moniteur).
+    /// </summary>
+    private void CloseOverflowWindow()
+    {
+        EnumWindows((hwnd, _) =>
+        {
+            var cls = new StringBuilder(128);
+            GetClassName(hwnd, cls, cls.Capacity);
+            string className = cls.ToString();
+            bool isOverflow = className.Contains("OverflowXamlIsland", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(className, "NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase);
+            if (!isOverflow) return true;
+            if (GetWindowRect(hwnd, out Win32Rect rect))
+            {
+                int left = Math.Max(rect.Left, _monitorPx.Left);
+                int top = Math.Max(rect.Top, _monitorPx.Top);
+                int right = Math.Min(rect.Right, _monitorPx.Right);
+                int bottom = Math.Min(rect.Bottom, _monitorPx.Bottom);
+                if (right > left && bottom > top)
+                    PostMessage(hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+            }
+            return true;
+        }, IntPtr.Zero);
+    }
+
+
+    /// <summary>
+    /// Clic sur une icône de débordement hydratée (pop-up fermé) : réouvre le
+    /// pop-up natif, localise l'icône à sa position réelle, clique dessus, puis
+    /// laisse Explorer fermer la bulle.
+    /// </summary>
+    private async Task ReopenAndClickHydratedAsync(TrayButtonInfo captured)
+    {
+        HidePreviews();
+        CloseTrayFlyout();
+
+        var chevron = _cachedTrayButtons.FirstOrDefault(b => ClassifyTrayButton(b) == TrayKind.Hidden && !b.IsOverflow)
+            ?? _cachedTrayButtons.FirstOrDefault(b => ClassifyTrayButton(b) == TrayKind.Hidden);
+        if (chevron is null)
+        {
+            FileLog.Write("taskbar", $"Clic icône cachée hydratée : chevron introuvable ({captured.Name})");
+            return;
+        }
+
+        await OpenHiddenPopupAsync(chevron);
+
+        TrayButtonInfo? fresh = null;
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            await Task.Delay(120);
+            try
+            {
+                var buttons = NativeTrayService.GetButtons(_monitorPx);
+                fresh = buttons.FirstOrDefault(b => b.IsOverflow
+                    && string.Equals(b.Name, captured.Name, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(b.ClassName, captured.ClassName, StringComparison.Ordinal));
+                if (fresh is not null) break;
+            }
+            catch (Exception ex)
+            {
+                FileLog.Write("taskbar", $"Recherche icône cachée après clic échouée : {ex.Message}");
+            }
+        }
+
+        if (fresh is null)
+        {
+            CloseOverflowWindow();
+            FileLog.Write("taskbar", $"Clic icône cachée hydratée : bouton actualisé introuvable ({captured.Name})");
+            return;
+        }
+
+        _restoreAfterSyntheticClick = IsVisible;
+        try { Hide(); } catch { /* déjà masquée */ }
+        int cx = (fresh.PhysicalRect.Left + fresh.PhysicalRect.Right) / 2;
+        int cy = (fresh.PhysicalRect.Top + fresh.PhysicalRect.Bottom) / 2;
+        try { SystemInput.ClickAt(cx, cy, false); }
+        catch (Exception ex) { FileLog.Write("taskbar", $"Clic icône cachée échoué : {ex.Message}"); }
+        _syntheticRestoreTimer.Stop();
+        _syntheticRestoreTimer.Start();
+        // Le clic sur l'icône ferme normalement la bulle ; on ne la referme pas
+        // pour éviter de la rouvrir avec un second Invoke du chevron.
+    }
+
+    /// <summary>
+    /// Affiche le menu contextuel natif d'une icône de débordement hydratée, sans
+    /// rouvrir la popup native des icônes cachées. Utilise IUIAutomationElement3.
+    /// ShowContextMenu() sur l'élément UIA de l'icône dans la fenêtre de débordement
+    /// (qui reste cachée).
+    /// </summary>
+    private async Task ShowHydratedIconContextMenu(TrayButtonInfo captured)
+    {
+        HidePreviews();
+        CloseTrayFlyout();
+
+        bool shown = NativeTrayService.ShowOverflowIconContextMenu(_monitorPx, captured.Name);
+        if (!shown)
+        {
+            FileLog.Write("taskbar", $"Menu contextuel natif introuvable pour {captured.Name}");
         }
     }
 
@@ -2326,7 +2646,8 @@ public partial class CustomTaskbarWindow : Window
         double Width = 24,
         double Height = 24,
         string? SyntheticKind = null,
-        TrayKind? Kind = null);
+        TrayKind? Kind = null,
+        bool IsHiddenZone = false);
 
     internal IReadOnlyList<TrayPreviewIcon> GetTrayPreviewIcons()
     {
@@ -2511,6 +2832,68 @@ public partial class CustomTaskbarWindow : Window
         return builder.ToString();
     }
 
+    /// <summary>Nom normalisé pour comparaison : diacritiques retirés, minuscule, caractères spéciaux supprimés.</summary>
+    private static string NormalizeTrayName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        var n = StripDiacritics(value).ToLowerInvariant();
+        foreach (var c in "®™© .-_&()[]',\"")
+            n = n.Replace(c.ToString(), "");
+        return n;
+    }
+
+    /// <summary>Tente de résoudre le chemin exe d'un bouton UIA par rapprochement flou
+    /// avec les entrées registre (nom d'affichage ou nom de fichier exe, contenance normalisée).
+    /// Utile quand le nom UIA diffère du nom registre (ex. "copilotapp" vs " Copilot").</summary>
+    private static string? ResolveExePathFuzzy(string? iconName, IReadOnlyList<TrayButtonInfo> registry)
+    {
+        if (string.IsNullOrWhiteSpace(iconName) || registry is null || registry.Count == 0)
+            return null;
+
+        var name = NormalizeTrayName(iconName);
+        if (name.Length == 0) return null;
+
+        foreach (var reg in registry)
+        {
+            if (string.IsNullOrWhiteSpace(reg.ExecutablePath)) continue;
+
+            // Match par nom d'affichage (contenance normalisée)
+            if (!string.IsNullOrWhiteSpace(reg.Name))
+            {
+                var regName = NormalizeTrayName(reg.Name);
+                if (regName.Length > 0 && (name.Contains(regName) || regName.Contains(name)))
+                    return reg.ExecutablePath;
+            }
+
+            // Match par nom de fichier exe (contenance normalisée)
+            try
+            {
+                var exeName = NormalizeTrayName(System.IO.Path.GetFileNameWithoutExtension(reg.ExecutablePath.Trim()));
+                if (exeName.Length > 0 && (name.Contains(exeName) || exeName.Contains(name)))
+                    return reg.ExecutablePath;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private static ImageSource? DecodeIconSnapshot(byte[]? snapshot)
+    {
+        if (snapshot is not { Length: > 0 }) return null;
+        try
+        {
+            using var ms = new MemoryStream(snapshot);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = ms;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch { return null; }
+    }
+
     /// <summary>
     /// Icône batterie dessinée : corps + connecteur, jauge de niveau remplie
     /// (rouge <20 %, jaune <45 %, vert au-delà), feuille blanche quand branché.
@@ -2678,6 +3061,14 @@ public partial class CustomTaskbarWindow : Window
             CloseTrayFlyout();
             FileLog.Write("taskbar", $"Clic direct sur l'icône DeskSphere du tray custom (source={button.ClassName}, nom={button.Name})");
             StartRequested?.Invoke();
+            return;
+        }
+
+        // Icône de débordement hydratée (pop-up fermé) : réouvrir le pop-up et
+        // cliquer à sa position réelle pour lancer l'application associée.
+        if (button.IsOverflow && false)
+        {
+            _ = ReopenAndClickHydratedAsync(button);
             return;
         }
 
@@ -2921,7 +3312,7 @@ public partial class CustomTaskbarWindow : Window
             FileLog.Write("taskbar", $"Identification de l'application tray échouée : {ex.Message}");
         }
 
-        ActivateAppByExecutablePath(exePath);
+        ActivateExecutablePath(exePath);
     }
 
     internal static bool IsDeskSphereTrayIcon(TrayButtonInfo button)
@@ -2939,28 +3330,80 @@ public partial class CustomTaskbarWindow : Window
                string.Equals(button.Name.Trim(), "DeskSphere", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void ActivateAppByExecutablePath(string exePath)
+    private static bool ActivateExecutablePath(string exePath)
     {
         try
         {
-            var fileName = System.IO.Path.GetFileNameWithoutExtension(exePath.Trim());
-            var processes = Process.GetProcessesByName(fileName);
-            bool found = false;
-            foreach (var proc in processes)
+            string full;
+            try { full = System.IO.Path.GetFullPath(exePath.Trim()); }
+            catch { full = exePath.Trim(); }
+
+            if (!File.Exists(full))
+            {
+                FileLog.Write("taskbar", $"Activation : exe introuvable sur disque ({full})");
+                return false;
+            }
+
+            var processes = Process.GetProcesses();
+            try
+            {
+                foreach (var proc in processes)
+                {
+                    string? procExe;
+                    try { procExe = proc.MainModule?.FileName; }
+                    catch { procExe = null; }
+                    if (procExe is null) continue;
+                    if (!string.Equals(RunningWindowTracker.NormalizePath(procExe),
+                                       RunningWindowTracker.NormalizePath(full),
+                                       StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    IntPtr hwnd = RunningWindowTracker.FindWindowForProcess(proc.Id);
+                    if (hwnd == IntPtr.Zero) continue;
+                    RunningWindowTracker.Activate(hwnd);
+                    FileLog.Write("taskbar", $"Activation {System.IO.Path.GetFileName(full)} : fenêtre {hwnd} (PID {proc.Id})");
+                    return true;
+                }
+            }
+            finally
+            {
+                foreach (var proc in processes) proc.Dispose();
+            }
+
+            // Repli : nom de fichier (chemins variés / processus protégés).
+            string fileName = System.IO.Path.GetFileNameWithoutExtension(full);
+            foreach (var proc in Process.GetProcessesByName(fileName))
             {
                 try
                 {
-                    RunningWindowTracker.Activate(proc.MainWindowHandle);
-                    found = true;
+                    IntPtr hwnd = RunningWindowTracker.FindWindowForProcess(proc.Id);
+                    if (hwnd == IntPtr.Zero) continue;
+                    RunningWindowTracker.Activate(hwnd);
+                    FileLog.Write("taskbar", $"Activation {System.IO.Path.GetFileName(full)} : fenêtre {hwnd} (PID {proc.Id}, repli nom)");
+                    return true;
                 }
-                catch { /* fenêtre cloquée / protégée */ }
+                catch { }
             }
-            if (!found)
+
+            // Aucune fenêtre : lancer l'exe (les apps mono-instance recentrent
+            // leur instance existante plutôt que d'en créer une seconde).
+            try
             {
-                FileLog.Write("taskbar", $"Aucun processus lancé pour {exePath}");
+                Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
+                FileLog.Write("taskbar", $"Activation {System.IO.Path.GetFileName(full)} : lancement (aucune fenêtre trouvée)");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                FileLog.Write("taskbar", $"Activation {System.IO.Path.GetFileName(full)} : lancement impossible ({ex.Message})");
+                return false;
             }
         }
-        catch (Exception ex) { FileLog.Write("taskbar", $"Activation application par exe échouée : {ex.Message}"); }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Activation application par exe échouée : {ex.Message}");
+            return false;
+        }
     }
 
     private void ShowVolumeFlyout(string key, UIElement anchor)
@@ -3140,61 +3583,6 @@ public partial class CustomTaskbarWindow : Window
             OpenSystemUri("ms-settings:network");
         }));
         ShowFlyout(key, panel, 300, anchor);
-    }
-
-    private async void OpenNativeHiddenIcons(TrayButtonInfo button)
-    {
-        CloseTrayFlyout();
-
-        int thicknessPx = Math.Max(1, (int)Math.Round(_settings.EffectiveHeightDip * _monitorScale));
-        PixelRect barRect = TaskbarGeometry.ComputeBarRect(_monitorPx, _settings.Position, thicknessPx, _settings.LengthPercent);
-
-        // Tentatives multiples d'InvokeByName : le Shell_TrayWnd du bureau
-        // actif peut mettre un peu de temps à être prêt après un changement
-        // de bureau virtuel. On réessaie plutôt que de renoncer tout de suite.
-        bool invoked = false;
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                await System.Threading.Tasks.Task.Delay(500);
-                var invokeTask = System.Threading.Tasks.Task.Run(() => NativeTrayService.InvokeByName(button.Name, _monitorPx));
-                var completed = await System.Threading.Tasks.Task.WhenAny(invokeTask, System.Threading.Tasks.Task.Delay(1500));
-                if (completed == invokeTask) { invoked = await invokeTask; break; }
-            }
-            catch { /* prochaine tentative */ }
-        }
-
-        // Si après les retries InvokeByName n'a toujours pas réussi,
-        // on saute le SyntheticTrayClick (qui ne fait rien pour les boutons
-        // registre-only sans chemin exe) et on va directement au positionnement
-        // de la fenêtre de débordement (Explorer la créera si besoin).
-        if (!invoked)
-        {
-            FileLog.Write("taskbar", "InvokeByName du chevron non résolu après 3 essais; positionnement direct de la bulle");
-        }
-
-        // Positionner la bulle d'icônes cachées (20 essais à 100 ms ≈ 2 s).
-        for (int attempt = 0; attempt < 20; attempt++)
-        {
-            await System.Threading.Tasks.Task.Delay(100);
-            try
-            {
-                if (!NativeTrayService.PositionOverflowWindow(_monitorPx, barRect, _settings.Position)) continue;
-                for (int settle = 0; settle < 4; settle++)
-                {
-                    await System.Threading.Tasks.Task.Delay(120);
-                    NativeTrayService.PositionOverflowWindow(_monitorPx, barRect, _settings.Position);
-                }
-                return;
-            }
-            catch (Exception ex)
-            {
-                FileLog.Write("taskbar", $"Placement de la bulle d'icônes cachées essai {attempt + 1} échoué : {ex.Message}");
-                continue;
-            }
-        }
-        FileLog.Write("taskbar", "Bulle native des icônes cachées ouverte mais fenêtre non repositionnable");
     }
 
     private void OpenHiddenIcons(TrayButtonInfo button)

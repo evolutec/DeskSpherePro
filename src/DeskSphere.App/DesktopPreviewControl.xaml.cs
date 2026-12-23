@@ -1149,6 +1149,11 @@ public partial class DesktopPreviewControl : UserControl
                         deskSphereIcon = icon.Icon ?? deskSphereIcon;
                         break;
 default:
+                        // En mode « zone cachées », les icônes de débordement /
+                        // cachées ne sont pas rendues : le chevron les représente.
+                        // En mode « toutes les icônes », elles sont incluses.
+                        if (icon.IsHiddenZone && settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea)
+                            break;
                         // En mode « cercle unique », les cartes réseau/son/
                         // batterie sont remplacées par le bouton synthétique.
                         if (settings.QuickSettingsMode == QuickSettingsMode.Circle
@@ -1163,7 +1168,7 @@ default:
         }
         else
         {
-            foreach (var trayButton in GetTrayPreviewIcons())
+            foreach (var trayButton in GetTrayPreviewIcons(settings))
             {
                 var kind = CustomTaskbarWindow.ClassifyTrayButton(trayButton);
                 if (kind == CustomTaskbarWindow.TrayKind.Hidden) continue;
@@ -1187,6 +1192,11 @@ default:
         }
 
         // Synthétiques selon les RÉGLAGES EN ATTENTE (pas l'état appliqué).
+        if (settings.HiddenIconsMode != _lastPreviewHiddenMode)
+        {
+            _lastPreviewHiddenMode = settings.HiddenIconsMode;
+            FileLog.Write("preview", $"Preview hiddenMode={settings.HiddenIconsMode} icones={result.Count} cached={result.Count(i => i.IsHiddenZone)} chevron={result.Any(i => i.Glyph == "⌃")}");
+        }
         if (settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea)
             result.Add(new CustomTaskbarWindow.TrayPreviewIcon(null, false, "⌃"));
         if (settings.QuickSettingsMode == QuickSettingsMode.Circle)
@@ -1198,6 +1208,7 @@ default:
     }
 
     private static ImageSource? _deskSphereIcon;
+    private HiddenIconsMode? _lastPreviewHiddenMode;
 
     private static ImageSource? LoadDeskSphereIcon()
     {
@@ -1220,11 +1231,15 @@ default:
     /// l'énumération UIA peut bloquer ~60 s quand la barre native est masquée).
     /// Cache par signature pour ne pas réénumérer à chaque rafraîchissement.
     /// </summary>
-    private IReadOnlyList<TrayButtonInfo> GetTrayPreviewIcons()
+    private IReadOnlyList<TrayButtonInfo> GetTrayPreviewIcons(TaskbarSettings settings)
     {
         var all = NativeTrayService.GetRegistryButtons();
-        var visible = all.Where(b => b.IsPromoted != 0).ToList();
-        string signature = string.Join("|", visible.Select(b => $"{b.ExecutablePath}|{b.Name}|{b.IsPromoted}"));
+        // En mode « toutes les icônes », les entrées marquées cachées au
+        // registre sont incluses (avec leur snapshot PNG) ; sinon seules les
+        // icônes promues sont affichées, le chevron représentant le reste.
+        var visible = all.Where(b => settings.HiddenIconsMode == HiddenIconsMode.ShowAllIcons
+                                   || b.IsPromoted != 0).ToList();
+        string signature = string.Join("|", visible.Select(b => $"{b.ExecutablePath}|{b.Name}|{b.IsPromoted}|{settings.HiddenIconsMode}"));
 
         if (_trayPreviewIcons is null || !string.Equals(signature, _trayPreviewSignature, StringComparison.Ordinal))
         {

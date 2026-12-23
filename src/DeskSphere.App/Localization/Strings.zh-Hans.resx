@@ -310,6 +310,7 @@
   <data name="Taskbar_PinnedAddedFormat" xml:space="preserve"><value>已固定：{0}</value></data>
   <data name="Taskbar_UnpinnedFormat" xml:space="preserve"><value>已取消固定：{0}</value></data>
   <data name="Taskbar_OpenApp" xml:space="preserve"><value>打开</value></data>
+  <data name="Taskbar_ContextMenu" xml:space="preserve"><value>上下文菜单</value></data>
   <data name="Taskbar_PinApp" xml:space="preserve"><value>固定到 DeskSphere 任务栏</value></data>
   <data name="Taskbar_UnpinApp" xml:space="preserve"><value>从 DeskSphere 任务栏取消固定</value></data>
   <data name="Taskbar_MinimizeWindow" xml:space="preserve"><value>最小化窗口</value></data>

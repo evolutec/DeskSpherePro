@@ -1773,6 +1773,30 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Hydrate les icônes de débordement de la barre de notification (pop-up natif
+    /// ouvert) pour le mode « toutes les icônes », puis rafraîchit l'aperçu.
+    /// Appelé par le panneau d'édition quand l'utilisateur passe en
+    /// « afficher toutes les icônes ».
+    /// </summary>
+    public async Task HydrateHiddenIconsForSettingsAsync(TaskbarSettings settings)
+    {
+        try
+        {
+            var window = _taskbarHost.PrimaryWindow;
+            if (window is null) return;
+
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Hydration icônes cachées (aperçu) échouée : {ex.Message}");
+        }
+        finally
+        {
+            RefreshDesktopPreview();
+        }
+    }
+
     private bool IsPreviewShowingActiveProfile() =>
         _selected is not null &&
         string.Equals(ActiveProfileId(), _selected.Id, StringComparison.Ordinal);

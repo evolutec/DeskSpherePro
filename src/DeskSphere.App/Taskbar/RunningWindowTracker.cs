@@ -178,6 +178,37 @@ public static class RunningWindowTracker
         return result;
     }
 
+    /// <summary>
+    /// Trouve la première fenêtre top-level exploitable d'un processus :
+    /// fenêtre visible non minimisée avec un titre, sinon fenêtre minimisée.
+    /// </summary>
+    public static IntPtr FindWindowForProcess(int processId)
+    {
+        IntPtr best = IntPtr.Zero;
+        bool sawMinimized = false;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindow(hwnd)) return true;
+            GetWindowThreadProcessId(hwnd, out uint windowPid);
+            if (windowPid != (uint)processId) return true;
+            if (!IsWindowVisible(hwnd) && !IsIconic(hwnd)) return true;
+            if (GetWindowTextLength(hwnd) <= 0) return true;
+
+            if (IsWindowVisible(hwnd) && !IsIconic(hwnd))
+            {
+                best = hwnd;
+                return false;
+            }
+            if (!sawMinimized)
+            {
+                sawMinimized = true;
+                best = hwnd;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
     /// <summary>Ramène la fenêtre au premier plan (détour AttachThreadInput, requis entre processus).</summary>
     public static void Activate(IntPtr hwnd)
     {

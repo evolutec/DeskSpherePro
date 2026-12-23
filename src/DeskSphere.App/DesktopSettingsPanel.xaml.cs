@@ -929,12 +929,18 @@ public partial class DesktopSettingsPanel : UserControl
         MarkPending();
     }
 
-    private void NotificationsHiddenIconsModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void NotificationsHiddenIconsModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializing || NotificationsHiddenIconsModeCombo.SelectedItem is not ComboBoxItem) return;
         _taskbarSettings.HiddenIconsMode = (HiddenIconsMode)NotificationsHiddenIconsModeCombo.SelectedIndex;
         _mainWindow.RefreshDesktopPreview();
         MarkPending();
+
+        // Mode « toutes les icônes » : hydrater les icônes de débordement (pop-up
+        // natif ouvert) afin que l'aperçu les affiche avec leurs vraies images,
+        // sans attendre l'application ni un clic utilisateur sur le chevron.
+        if (_taskbarSettings.HiddenIconsMode == HiddenIconsMode.ShowAllIcons)
+            await _mainWindow.HydrateHiddenIconsForSettingsAsync(_taskbarSettings);
     }
 
     private void AddTaskbarPinned_Click(object sender, RoutedEventArgs e)

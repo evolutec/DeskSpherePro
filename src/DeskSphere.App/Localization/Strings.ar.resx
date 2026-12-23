@@ -310,6 +310,7 @@
   <data name="Taskbar_PinnedAddedFormat" xml:space="preserve"><value>تم التثبيت: {0}</value></data>
   <data name="Taskbar_UnpinnedFormat" xml:space="preserve"><value>تم إلغاء التثبيت: {0}</value></data>
   <data name="Taskbar_OpenApp" xml:space="preserve"><value>فتح</value></data>
+  <data name="Taskbar_ContextMenu" xml:space="preserve"><value>قائمة السياق</value></data>
   <data name="Taskbar_PinApp" xml:space="preserve"><value>التثبيت في شريط DeskSphere</value></data>
   <data name="Taskbar_UnpinApp" xml:space="preserve"><value>إلغاء التثبيت من شريط DeskSphere</value></data>
   <data name="Taskbar_MinimizeWindow" xml:space="preserve"><value>تصغير النافذة</value></data>
