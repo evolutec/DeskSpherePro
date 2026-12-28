@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="clr-namespace:DeskSphere.App.Localization"
              xmlns:local="clr-namespace:DeskSphere.App"
+             xmlns:taskbar="clr-namespace:DeskSphere.App.Taskbar"
              Background="{DynamicResource DsBackground}"
              Foreground="{DynamicResource DsForeground}"
              HorizontalAlignment="Stretch"
@@ -688,6 +689,13 @@
                             </Border>
                         </StackPanel>
                     </Border>
+
+                    <!-- === VUE : RÉGLAGES RAPIDES (son, réseau, batterie) === -->
+                    <taskbar:ReglagesRapidesControl x:Name="ReglagesRapidesView"
+                                                    Visibility="Collapsed"
+                                                    HorizontalAlignment="Stretch"
+                                                    Margin="0,0,0,16"
+                                                    IsPreviewMode="True" />
 
                 </StackPanel>
             </ScrollViewer>

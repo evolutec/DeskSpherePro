@@ -1,9 +1,11 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using DeskSphere.App.Localization;
+using DeskSphere.App.Taskbar;
 using DeskSphere.Core;
 using DeskSphere.Core.Configuration;
 using DeskSphere.Core.DependencyInjection;
@@ -41,6 +43,12 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // ----- Commandes spéciales : --watchdog <pid> et --restore -----
+        // --watchdog <pid> : ce processus surveille le processus parent et restaure
+        // la barre native à sa disparition (garde-fou Pilune/Smooth/WinRust).
+        // --restore : restaure immédiatement la barre native et quitte.
+        if (HandleSpecialCommands(e)) return;
 
         // L'application reste vivante même sans fenêtre visible (comportement agent en tray).
         // On ne s'arrête que sur Application.Current.Shutdown() explicite.
@@ -81,6 +89,26 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        // Lancer le garde-fou de restauration de la taskbar native (processus séparé).
+        // Il surveille ce processus (PID courant) et restaure Shell_TrayWnd à sa disparition.
+        try
+        {
+            string exe = Environment.ProcessPath
+                ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
+            if (!string.IsNullOrEmpty(exe))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = $"--watchdog {Environment.ProcessId}",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                });
+            }
+        }
+        catch { /* garde-fou optionnel : échec silencieux */ }
 
         DeskPaths.EnsureCreated();
         FileLog.Write("agent", $"Démarrage (build détecté différé à la fenêtre principale)");
@@ -129,6 +157,50 @@ public partial class App : Application
     private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {
         FileLog.Write("fatal", $"Exception AppDomain non gérée : {e.ExceptionObject}");
+    }
+
+    /// <summary>
+    /// Traite les commandes spéciales --watchdog <pid> et --restore.
+    /// Retourne true si l'application doit s'arrêter après avoir exécuté la commande.
+    /// </summary>
+    private static bool HandleSpecialCommands(StartupEventArgs e)
+    {
+        var args = e.Args;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (string.Equals(arg, "--restore", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    NativeTaskbarHiderService.RestoreNativeTaskbar();
+                    FileLog.Write("agent", "--restore : barres restaurées");
+                }
+                catch (Exception ex)
+                {
+                    FileLog.Write("agent", $"--restore échoué : {ex.Message}");
+                }
+                Application.Current.Shutdown();
+                return true;
+            }
+            if (string.Equals(arg, "--watchdog", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                if (int.TryParse(args[i + 1], out int parentPid))
+                {
+                    try
+                    {
+                        TaskbarRestoreWatcher.WatchProcess(parentPid);
+                    }
+                    catch (Exception ex)
+                    {
+                        FileLog.Write("agent", $"Watchdog échoué : {ex.Message}");
+                    }
+                }
+                Application.Current.Shutdown();
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

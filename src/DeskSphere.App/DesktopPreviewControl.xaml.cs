@@ -1238,7 +1238,7 @@ default:
         // registre sont incluses (avec leur snapshot PNG) ; sinon seules les
         // icônes promues sont affichées, le chevron représentant le reste.
         var visible = all.Where(b => settings.HiddenIconsMode == HiddenIconsMode.ShowAllIcons
-                                   || b.IsPromoted != 0).ToList();
+                                   || b.IsPromoted == 1).ToList();
         string signature = string.Join("|", visible.Select(b => $"{b.ExecutablePath}|{b.Name}|{b.IsPromoted}|{settings.HiddenIconsMode}"));
 
         if (_trayPreviewIcons is null || !string.Equals(signature, _trayPreviewSignature, StringComparison.Ordinal))

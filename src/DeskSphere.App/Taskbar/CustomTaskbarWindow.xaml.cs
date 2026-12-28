@@ -2009,6 +2009,12 @@ public partial class CustomTaskbarWindow : Window
             .ToList();
 
         bool showHiddenArea = _settings.HiddenIconsMode == HiddenIconsMode.ShowHiddenArea;
+        // Noms normalisés des icônes non promues (zone cachée) selon le registre :
+        // sert à filtrer aussi les boutons UIA dont IsPromoted n'est pas renseigné.
+        var hiddenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in registryButtons)
+            if (r.IsPromoted == 0 && !string.IsNullOrWhiteSpace(r.Name))
+                hiddenNames.Add(NormalizeTrayName(r.Name));
         bool hasOverflowButtons = allButtons.Any(b => b.IsOverflow);
         bool hasRegistryHidden = registryButtons.Any(b => b.IsPromoted == 0);
         bool hasUiAChevron = uiaButtons.Any(b => ClassifyTrayButton(b) == TrayKind.Hidden);
@@ -2025,6 +2031,10 @@ public partial class CustomTaskbarWindow : Window
             // Les icônes de débordement restent derrière le chevron : elles ne
             // doivent pas être rendues dans la zone visible (écran secondaire).
             .Where(b => !(showHiddenArea && b.IsOverflow))
+            // En mode « zone icônes cachées », les icônes du registre (complément)
+            // restent derrière le chevron comme nativement dans Win 11 :
+            // seules les icônes exposées par l'UIA (promues) s'affichent en ligne.
+            .Where(b => !(showHiddenArea && b.IsRegistryOnly))
             // Icônes marquées cachées dans le registre mais absentes du pont UIA :
             // elles restent dans la zone cachée, jamais rendues à l'écran.
             .Where(b => !(showHiddenArea && b.IsRegistryOnly && b.IsPromoted == 0))
@@ -2284,7 +2294,20 @@ public partial class CustomTaskbarWindow : Window
             {
                 icon = TrayIconCapture.Crop(trayBitmap, trayButton.PhysicalRect, trayButton.SourceHandle);
             }
-            else if (_trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
+            // Fallback : PrintWindow sur une île XAML Windows 11 renvoie souvent
+            // un bitmap noir. Capturer directement les pixels écran au rect
+            // physique du bouton (BitBlt) donne le rendu composé réel.
+            if (icon is null && trayButton.SourceHandle != IntPtr.Zero && !trayButton.IsRegistryOnly)
+            {
+                var pr = trayButton.PhysicalRect;
+                var screenCapture = TrayIconCapture.CaptureScreenRect(pr.Left, pr.Top, pr.Width, pr.Height);
+                if (screenCapture is not null)
+                {
+                    icon = TrayIconCapture.CenterSquare(screenCapture);
+                    _trayIconCache[cacheKey] = icon;
+                }
+            }
+            else if (icon is null && _trayIconCache.TryGetValue(cacheKey, out var cachedIcon))
             {
                 icon = cachedIcon;
             }
@@ -3037,19 +3060,19 @@ public partial class CustomTaskbarWindow : Window
     internal static string FallbackGlyph(TrayButtonInfo button)
     {
         string cls = button.ClassName;
-        string name = button.Name;
+        string name = button.Name ?? "";
+        string nameLower = name.ToLowerInvariant();
         if ((cls.Contains("NormalButton")
             || (button.IsRegistryOnly && button.SourceHandle == IntPtr.Zero))
-            && (name.Contains("cach") || name.Contains("hidden") || name.Contains("Afficher") || name.Contains("Show")))
+            && (nameLower.Contains("cach") || nameLower.Contains("hidden") || nameLower.Contains("afficher") || nameLower.Contains("show")))
         {
             return "⌃";
         }
-        if (name.Contains("Volume") || cls.Contains("OmniButtonCenter")) return "🔊";
-        if (name.Contains("batter") || name.Contains("Batter") || name.Contains("Puissance")) return "🔋";
-        if (cls.Contains("AccentButton")) return "📶";
+        if (nameLower.Contains("volume") || nameLower.Contains("haut-parleur") || nameLower.Contains("speaker") || nameLower.Contains("audio") || cls.Contains("OmniButtonCenter")) return "🔊";
+        if (nameLower.Contains("batter") || nameLower.Contains("puissance")) return "🔋";
+        if (nameLower.Contains("reseau") || nameLower.Contains("network") || nameLower.Contains("wi-fi") || nameLower.Contains("wifi") || nameLower.Contains("ethernet") || cls.Contains("AccentButton")) return "📶";
         // Icône synthétique Quick Settings : cercle.
-        if (cls.Contains("QuickSettings") ||
-            (name.Contains("quick") || name.Contains("settings") || name.Contains("actioncenter"))) return "⚪";
+        if (cls.Contains("QuickSettings") || nameLower.Contains("quick") || nameLower.Contains("settings") || nameLower.Contains("actioncenter")) return "⚪";
         return name.Length > 0 ? name[..1] : "?";
     }
 
@@ -3408,25 +3431,25 @@ public partial class CustomTaskbarWindow : Window
 
     private void ShowVolumeFlyout(string key, UIElement anchor)
     {
-        var panel = new StackPanel();
-        panel.Children.Add(FlyoutHeader("🔊", Loc.Get("Taskbar_Volume")));
+        var flyout = new TrayFlyoutControl();
+        flyout.AddHeader("son", Loc.Get("Taskbar_Volume"));
 
         var state = AudioEndpointService.GetState();
         FileLog.Write("taskbar", $"Flyout volume : état audio={(state is null ? "indisponible" : $"{state.DeviceName} {state.Scalar:0.00} muet={state.Muted}")}");
         if (state is null)
         {
-            panel.Children.Add(FlyoutLine(Loc.Get("Taskbar_NoAudioDevice"), muted: true));
-            panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenSoundSettings"), () =>
+            flyout.AddLine(Loc.Get("Taskbar_NoAudioDevice"), muted: true);
+            flyout.AddButton(Loc.Get("Taskbar_OpenSoundSettings"), () =>
             {
                 CloseTrayFlyout();
                 OpenSystemUri("ms-settings:sound");
-            }));
-            ShowFlyout(key, panel, 300, anchor);
+            });
+            ShowFlyout(key, flyout, 300, anchor);
             return;
         }
 
         if (!string.IsNullOrWhiteSpace(state.DeviceName))
-            panel.Children.Add(FlyoutLine(state.DeviceName, fontSize: 11.5, muted: true));
+            flyout.AddLine(state.DeviceName, fontSize: 11.5, muted: true);
 
         var percent = new TextBlock
         {
@@ -3488,27 +3511,27 @@ public partial class CustomTaskbarWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(muteButton);
         row.Children.Add(percent);
-        panel.Children.Add(slider);
-        panel.Children.Add(row);
+        flyout.AddControl(slider);
+        flyout.AddControl(row);
 
-        ShowFlyout(key, panel, 300, anchor);
+        ShowFlyout(key, flyout, 300, anchor);
     }
 
     private void ShowBatteryFlyout(string key, UIElement anchor)
     {
-        var panel = new StackPanel();
-        panel.Children.Add(FlyoutHeader("🔋", Loc.Get("Taskbar_Battery")));
+        var flyout = new TrayFlyoutControl();
+        flyout.AddHeader("batterie", Loc.Get("Taskbar_Battery"));
 
         var battery = SystemStatusService.GetBattery();
         if (battery is null || !battery.HasBattery)
         {
-            panel.Children.Add(FlyoutLine(Loc.Get("Taskbar_NoBattery"), muted: true));
+            flyout.AddLine(Loc.Get("Taskbar_NoBattery"), muted: true);
         }
         else
         {
             if (battery.Percent >= 0)
             {
-                panel.Children.Add(new TextBlock
+                flyout.AddControl(new TextBlock
                 {
                     Text = $"{battery.Percent} %",
                     FontSize = 26,
@@ -3535,7 +3558,7 @@ public partial class CustomTaskbarWindow : Window
                         : Color.FromRgb(0x7F, 0xDB, 0xA4))),
                     HorizontalAlignment = HorizontalAlignment.Left,
                 };
-                panel.Children.Add(track);
+                flyout.AddControl(track);
             }
 
             string status = battery.IsCharging
@@ -3543,46 +3566,46 @@ public partial class CustomTaskbarWindow : Window
                 : battery.Percent >= 100
                     ? Loc.Get("Taskbar_BatteryFull")
                     : Loc.Get("Taskbar_Discharging");
-            panel.Children.Add(FlyoutStatus(status, battery.IsCharging || battery.Percent > 15));
+            flyout.AddStatus(status, battery.IsCharging || battery.Percent > 15);
 
             if (!battery.IsCharging && battery.EstimatedRemaining is TimeSpan remaining)
             {
                 string total = remaining.TotalHours >= 1
                     ? $"{(int)remaining.TotalHours} h {remaining.Minutes:00} min"
                     : $"{remaining.Minutes} min";
-                panel.Children.Add(FlyoutLine($"≈ {total}", muted: true));
+                flyout.AddLine($"≈ {total}", muted: true);
             }
         }
 
-        panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenPowerSettings"), () =>
+        flyout.AddButton(Loc.Get("Taskbar_OpenPowerSettings"), () =>
         {
             CloseTrayFlyout();
             OpenSystemUri("ms-settings:batterysaver");
-        }));
-        ShowFlyout(key, panel, 264, anchor);
+        });
+        ShowFlyout(key, flyout, 264, anchor);
     }
 
     private void ShowNetworkFlyout(string key, UIElement anchor)
     {
-        var panel = new StackPanel();
-        panel.Children.Add(FlyoutHeader("📶", Loc.Get("Taskbar_Network")));
+        var flyout = new TrayFlyoutControl();
+        flyout.AddHeader("reseau", Loc.Get("Taskbar_Network"));
 
         var network = SystemStatusService.GetNetwork();
-        panel.Children.Add(FlyoutStatus(
+        flyout.AddStatus(
             network.Connected ? Loc.Get("Taskbar_Connected") : Loc.Get("Taskbar_NotConnected"),
             network.Connected,
-            network.Ssid));
+            network.Ssid);
         if (!string.IsNullOrWhiteSpace(network.Ssid))
-            panel.Children.Add(FlyoutDivider());
+            flyout.AddDivider();
         foreach (string line in network.Lines)
-            panel.Children.Add(FlyoutLine(line, fontSize: 11.5, muted: true));
+            flyout.AddLine(line, fontSize: 11.5, muted: true);
 
-        panel.Children.Add(FlyoutButton(Loc.Get("Taskbar_OpenNetworkSettings"), () =>
+        flyout.AddButton(Loc.Get("Taskbar_OpenNetworkSettings"), () =>
         {
             CloseTrayFlyout();
             OpenSystemUri("ms-settings:network");
-        }));
-        ShowFlyout(key, panel, 300, anchor);
+        });
+        ShowFlyout(key, flyout, 300, anchor);
     }
 
     private void OpenHiddenIcons(TrayButtonInfo button)

@@ -1892,30 +1892,34 @@ public partial class MainWindow : Window
             _iconVisibility,
             _folders,
             ExtractIconImage,
-            _taskbarSettings,
+            _taskbarSettings.Clone(),
             settings =>
             {
                 var oldPosition = _taskbarSettings.Position;
-                // settings est le clone du panneau : recopier ses valeurs dans les
-                // réglages actifs (objet distinct) afin que le timer de synchro VD
-                // (_taskbarHost.Apply(_activeTaskbarSettings)) n'applique pas l'état
-                // intermédiaire du panneau en dehors du clic sur « Appliquer ».
-                _activeTaskbarSettings.CopyFrom(settings);
-                _taskbarSettings = _activeTaskbarSettings;
-                _taskbarHost.Apply(_activeTaskbarSettings);
-                // Le panneau doit afficher la position réellement appliquée
-                // (il peut avoir été reconfiguré avec un objet différent).
-                DesktopSettingsOverlay.SyncTaskbarSettings(_activeTaskbarSettings);
+                bool isActive = string.Equals(_selected?.Slug, _activeTaskbarSlug, StringComparison.Ordinal);
 
-                // Rafraîchir l'aperçu de façon différée sur le thread UI : la sélection
-                // qui a déclenché cet événement est encore en cours de traitement. Appeler
-                // RefreshDesktopPreview() de manière synchrone relancerait ActiveProfileId()
-                // → GetMeta() (lecture SQLite) en plein milieu de l'événement UI, ce qui
-                // lève une NullReferenceException fatale sur la connexion déjà sollicitée.
+                // Mettre à jour le slug du profil édité sur les réglages.
+                settings.ProfileSlug = _selected?.Slug;
+
+                if (isActive)
+                {
+                    _activeTaskbarSettings.CopyFrom(settings);
+                    _taskbarSettings = _activeTaskbarSettings;
+                    _taskbarHost.Apply(_activeTaskbarSettings);
+                    DesktopSettingsOverlay.SyncTaskbarSettings(_activeTaskbarSettings);
+                }
+                else
+                {
+                    // Profil non actif : persister dans SON fichier sans toucher à la barre active.
+                    _taskbarSettings = settings;
+                    try { TaskbarSettingsStore.Save(settings); }
+                    catch (Exception ex) { FileLog.Write("taskbar", $"Sauvegarde barre profil non actif échouée : {ex.Message}"); }
+                    DesktopSettingsOverlay.SyncTaskbarSettings(settings);
+                }
+
+                // Rafraîchir l'aperçu de façon différée...
                 Dispatcher.BeginInvoke(new Action(() => RefreshDesktopPreview()), DispatcherPriority.Background);
 
-                // Si la position de la taskbar a changé (ex. Bas → Gauche), décaler
-                // les icônes du bureau qui se trouveraient dans la nouvelle zone réservée.
                 if (oldPosition != settings.Position)
                 {
                     string? offsetProfileId = ActiveProfileId() ?? _selected?.Id;

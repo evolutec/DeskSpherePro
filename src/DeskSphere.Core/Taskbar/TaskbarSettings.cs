@@ -376,9 +376,10 @@ public static class NotificationSettingsStore
         }
     }
 
-    public static void Save(NotificationSettings settings, string? path = null)
+    public static void Save(NotificationSettings settings, string? path = null, string? profileSlug = null)
     {
-        string file = path ?? GetPathForProfile(null);
+        string file = path ?? GetPathForProfile(profileSlug);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
         string tmp = file + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(settings, Options));

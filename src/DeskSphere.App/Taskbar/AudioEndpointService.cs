@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using DeskSphere.Core;
@@ -41,6 +42,37 @@ public static class AudioEndpointService
     {
         return ExecuteOnSTA(() => WithVolume(v => { v.SetMute(muted, Guid.Empty); return true; }));
     }
+
+    /// <summary>Énumère les périphériques de sortie (rendu) disponibles.</summary>
+    public static IReadOnlyList<AudioDeviceRecord> GetOutputDevices() => AudioServiceExtended.GetOutputDevices();
+
+    /// <summary>Énumère les périphériques de capture (micro) disponibles.</summary>
+    public static IReadOnlyList<AudioDeviceRecord> GetInputDevices() => AudioServiceExtended.GetInputDevices();
+
+    /// <summary>Retourne le périphérique de sortie par défaut.</summary>
+    public static AudioDeviceRecord? GetDefaultOutputDevice() => AudioServiceExtended.GetDefaultOutputDevice();
+
+    /// <summary>Retourne le périphérique de capture (micro) par défaut.</summary>
+    public static AudioDeviceRecord? GetDefaultCaptureDevice() => AudioServiceExtended.GetDefaultCaptureDevice();
+
+    /// <summary>Énumère les sessions audio actives avec leur volume individuel (volume par application).</summary>
+    public static IReadOnlyList<AudioSessionRecord> GetAudioSessions() => AudioServiceExtended.GetAudioSessions();
+
+    /// <summary>Règle le volume (0..1) d'un périphérique de sortie spécifique par son ID.</summary>
+    public static AudioOperationResult SetVolumeOnDevice(string deviceId, float scalar) =>
+        AudioServiceExtended.SetVolumeOnDevice(deviceId, scalar);
+
+    /// <summary>Active/coupe le son d'un périphérique spécifique par son ID.</summary>
+    public static AudioOperationResult SetMutedOnDevice(string deviceId, bool muted) =>
+        AudioServiceExtended.SetMutedOnDevice(deviceId, muted);
+
+    /// <summary>Règle le volume du périphérique de capture par défaut (micro, 0..1).</summary>
+    public static AudioOperationResult SetCaptureVolume(float scalar) =>
+        AudioServiceExtended.SetCaptureVolume(scalar);
+
+    /// <summary>Active/coupe le son du périphérique de capture par défaut (micro).</summary>
+    public static AudioOperationResult SetCaptureMuted(bool muted) =>
+        AudioServiceExtended.SetCaptureMuted(muted);
 
     private static T ExecuteOnSTA<T>(Func<T> action)
     {
@@ -168,14 +200,14 @@ public static class AudioEndpointService
         }
     }
 
-    private static void Release(object? comObject)
+    internal static void Release(object? comObject)
     {
         if (comObject is null) return;
         try { Marshal.FinalReleaseComObject(comObject); } catch { /* déjà détaché */ }
     }
 
     [DllImport("ole32.dll")]
-    private static extern int PropVariantClear(ref AudioPropVariant variant);
+    internal static extern int PropVariantClear(ref AudioPropVariant variant);
 }
 
 /// <summary>PROPERTYKEY (struct Win32 passée à IPropertyStore) — niveau namespace pour les signatures COM.</summary>

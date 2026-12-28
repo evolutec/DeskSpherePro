@@ -1,0 +1,36 @@
+<UserControl x:Class="DeskSphere.App.Taskbar.TrayFlyoutControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent"
+             HorizontalAlignment="Left"
+             VerticalAlignment="Top">
+    <!-- Règle AGENTS.md #3 : design léger, borderless, padding réduit.
+         Pas de bouton fermer (règle #2) : fermeture gérée par l'hôte (Échap, clic extérieur, perte de focus). -->
+    <Border Padding="0" Background="Transparent" HorizontalAlignment="Left" VerticalAlignment="Top">
+        <!-- Carte Ds.Card borderless (règle #3 : BorderThickness="0", BorderBrush="Transparent"). -->
+        <Border Style="{StaticResource Ds.Card}"
+                BorderThickness="0"
+                BorderBrush="Transparent"
+                Background="Transparent"
+                CornerRadius="12"
+                Padding="14"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top">
+            <!-- Règle #4 : ScrollViewer avec viewport borné (MaxHeight/MaxWidth), barre cachée, pas de padding. -->
+            <ScrollViewer MaxHeight="620"
+                          MaxWidth="460"
+                          VerticalScrollBarVisibility="Hidden"
+                          HorizontalScrollBarVisibility="Disabled"
+                          Padding="0"
+                          VerticalContentAlignment="Top"
+                          HorizontalAlignment="Left">
+                <!-- Règle #7 : StackPanel plat, pas de Grid inutile. -->
+                <StackPanel x:Name="ContentPanel"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Margin="0">
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+    </Border>
+</UserControl>

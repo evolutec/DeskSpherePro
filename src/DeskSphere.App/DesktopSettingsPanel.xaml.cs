@@ -30,7 +30,8 @@ public partial class DesktopSettingsPanel : UserControl
         Wallpaper,
         Icons,
         Taskbar,
-        Notifications
+        Notifications,
+        ReglagesRapides
     }
 
     public event EventHandler? CloseRequested;
@@ -96,6 +97,7 @@ public partial class DesktopSettingsPanel : UserControl
         IconsView.Visibility = mode == ViewMode.Icons ? Visibility.Visible : Visibility.Collapsed;
         TaskbarView.Visibility = mode == ViewMode.Taskbar ? Visibility.Visible : Visibility.Collapsed;
         NotificationsView.Visibility = mode == ViewMode.Notifications ? Visibility.Visible : Visibility.Collapsed;
+        ReglagesRapidesView.Visibility = mode == ViewMode.ReglagesRapides ? Visibility.Visible : Visibility.Collapsed;
 
         PanelTitle.Text = mode switch
         {
@@ -103,6 +105,7 @@ public partial class DesktopSettingsPanel : UserControl
             ViewMode.Icons => Loc.Get("Tab_Icons"),
             ViewMode.Taskbar => Loc.Get("Taskbar_SettingsIntro"),
             ViewMode.Notifications => Loc.Get("Notifications_Heading"),
+            ViewMode.ReglagesRapides => Loc.Get("ReglagesRapides_Title"),
             _ => Loc.Get("Wallpaper_AvailableHeading")
         };
         PanelSubtitle.Text = mode switch
@@ -111,6 +114,7 @@ public partial class DesktopSettingsPanel : UserControl
             ViewMode.Icons => Loc.Get("Icons_Intro"),
             ViewMode.Taskbar => Loc.Get("Taskbar_SettingsIntro"),
             ViewMode.Notifications => Loc.Get("Notifications_Intro"),
+            ViewMode.ReglagesRapides => Loc.Get("ReglagesRapides_Subtitle"),
             _ => ""
         };
 
@@ -127,6 +131,9 @@ public partial class DesktopSettingsPanel : UserControl
                 break;
             case ViewMode.Notifications:
                 InitNotificationsUI();
+                break;
+            case ViewMode.ReglagesRapides:
+                ReglagesRapidesView.Configure(Loc.Get("ReglagesRapides_Title"), Loc.Get("ReglagesRapides_Subtitle"));
                 break;
         }
     }
@@ -532,7 +539,7 @@ public partial class DesktopSettingsPanel : UserControl
         TaskbarSettingsStore.Save(_taskbarSettings);
 
         // Notifications : persistance JSON.
-        NotificationSettingsStore.Save(_notificationSettings);
+         NotificationSettingsStore.Save(_notificationSettings, profileSlug: _profile.Slug);
 
         _hasPendingChanges = false;
     }

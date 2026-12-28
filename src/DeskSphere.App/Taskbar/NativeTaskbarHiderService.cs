@@ -35,14 +35,22 @@ public sealed class NativeTaskbarHiderService : IDisposable
     private const uint AbmRemove = 0x00000001;
     private const uint AbmGetTaskbarPos = 0x00000005;
     private const uint AbmSetPos = 0x00000003;
+    private const uint AbmGetState = 0x00000004;
+    private const uint AbmSetState = 0x00000010;
 
     private const uint AbeLeft = 1;
     private const uint AbeTop = 0;
     private const uint AbeRight = 2;
     private const uint AbeBottom = 3;
 
+    private const uint AbsAutohide = 0x00000001;
+
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
+    private const uint SwpHideWindow = 0x0080;
+    private const uint SwpShowWindow = 0x0040;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoSize = 0x0001;
 
     private const int SwHide = 0;
     private const int SwShow = 5;
@@ -100,7 +108,7 @@ public sealed class NativeTaskbarHiderService : IDisposable
         bool enteringHide = active && mode != NativeTaskbarVisibility.Visible
             && (!_active || _mode == NativeTaskbarVisibility.Visible);
         if (enteringHide)
-            _hideReadyAtUtc = DateTime.UtcNow.AddSeconds(6);
+            _hideReadyAtUtc = DateTime.UtcNow.AddMilliseconds(500);
         else if (!active || mode == NativeTaskbarVisibility.Visible)
             _hideReadyAtUtc = DateTime.MinValue;
         _mode = mode;
@@ -209,11 +217,12 @@ public sealed class NativeTaskbarHiderService : IDisposable
 
             if (shouldHide)
             {
-                // Ne relancer Hide que si la barre n'est pas encore marquée masquée
-                // OUI si la fenêtre est de nouveau visible (Explorer l'a réaffichée).
-                // Une fenêtre déjà invisible (SW_HIDE) n'a rien à faire, même si sa
-                // rect est revenue sur écran (Explorer réapplique sa position AppBar).
-                if (!state.Hidden || IsWindowVisible(state.Handle))
+                // Ne relancer Hide que si la barre n'est pas encore marquée masquée.
+                // Si Explorer l'a réaffichée entre deux ticks, c'est le WinEvent hook
+                // (EVENT_OBJECT_SHOW) qui re-cache immédiatement — pas le timer de 400 ms.
+                // Appeler Hide() à répétition quand state.Hidden est déjà true provoque
+                // un clignotement hide/unhide sur les écrans secondaires.
+                if (!state.Hidden)
                 {
                     Hide(state);
                     WriteRestoreScript();
@@ -280,7 +289,11 @@ public sealed class NativeTaskbarHiderService : IDisposable
         {
             if (state.Hidden) Show(state);
         }
+        EnableNativeAutohide(false);
     }
+
+    /// <summary>Restaure toutes les barres natives Windows (garde-fou, commande --restore).</summary>
+    public static void RestoreNativeTaskbar() => TaskbarRestoreWatcher.RestoreNativeTaskbar();
 
     public void Dispose()
     {
@@ -306,11 +319,11 @@ public sealed class NativeTaskbarHiderService : IDisposable
             if (!state.HasOriginal) CaptureOriginal(state);
             if (!state.HasOriginal) return;
 
+            bool logIt = !state.Hidden;
+
             // 1) Retire l'enregistrement AppBar natif : la zone de travail n'est plus réservée pour elle.
-            // (Logs étranglés : l'audit peut rappeler Hide à chaque sondage
-            // quand le shell fait glisser la barre au survol du bord.)
+            // Sans ABM_REMOVE, le shell continue de gérer la fenêtre et ignore SWP_HIDEWINDOW.
             DateTime now = DateTime.UtcNow;
-            bool logIt = !state.Hidden || (now - state.LastHideLogUtc) > TimeSpan.FromSeconds(5);
             var removeData = MakeAppBarData(hwnd);
             uint removed = SHAppBarMessage(AbmRemove, ref removeData);
             if (logIt)
@@ -319,39 +332,23 @@ public sealed class NativeTaskbarHiderService : IDisposable
                 FileLog.Write("taskbar", $"Barre native {(removed != 0 ? "retirée (ABM_REMOVE)" : "ABM_REMOVE ignoré")} pour {hwnd}");
             }
 
-            // 2) Hors écran, du côté du bord de l'AppBar custom.
-            // Si _customTaskbarEdge a été défini (par l'hôte quand la position
-            // de la barre change), on pousse la fenêtre native hors écran par ce côté.
-            // Sinon on utilise la valeur capture d'origine (state.OriginalEdge).
-            uint edge = _customTaskbarEdge != AbeBottom || state.OriginalEdge == AbeBottom
-                ? _customTaskbarEdge
-                : state.OriginalEdge;
-
-            var monitor = state.Monitor;
-            var rect = state.OriginalRect;
-            int newLeft = rect.Left, newTop = rect.Top;
-            switch (edge)
-            {
-                case AbeTop: newTop = monitor.Top - rect.Height - 8; break;
-                case AbeLeft: newLeft = monitor.Left - rect.Width - 8; break;
-                case AbeRight: newLeft = monitor.Right + 8; break;
-                default: newTop = monitor.Bottom + 8; break; // AbeBottom
-            }
-            SetWindowPos(hwnd, IntPtr.Zero, newLeft, newTop, rect.Width, rect.Height, SwpNoZOrder | SwpNoActivate);
-
-            // SW_HIDE indispensable : le déplacement seul est écrasé en
-            // quelques dizaines de ms par l'animation d'auto-hide
-            // d'Explorer dès que le curseur touche le bord (mesuré en
-            // direct). Une fenêtre invisible n'est pas rendue quelle que
-            // soit sa rect, et Explorer ne la réaffiche pas lors du slide-in.
+            // 2) Cacher la fenêtre en place (pas de déplacement hors écran par calcul de bord :
+            // fragile sur écran secondaire quand le custom n'est pas en bas).
+            // SWP_HIDEWINDOW + ShowWindow(SW_HIDE) : une fenêtre cachée n'est pas rendue
+            // quelle que soit sa rect, et Explorer ne la réaffiche pas au survol du bord.
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                SwpHideWindow | SwpNoActivate | SwpNoMove | SwpNoSize | SwpNoZOrder);
             ShowWindow(hwnd, SwHide);
+            if (logIt)
+                FileLog.Write("taskbar", $"Hide : SetWindowPos(SWP_HIDEWINDOW) IsWindowVisible={IsWindowVisible(hwnd)} pour {hwnd}");
 
             state.Hidden = true;
             AppBarStateChanged?.Invoke();
-            // Determine display edge: use computed edge if _customTaskbarEdge was set, else OriginalEdge
-            uint displayEdge = _customTaskbarEdge != AbeBottom ? edge : state.OriginalEdge;
             if (logIt)
-                FileLog.Write("taskbar", $"Barre native masquée (moniteur {monitor.Left},{monitor.Top} {monitor.Width}x{monitor.Height}, bord {displayEdge})");
+                FileLog.Write("taskbar", $"Barre native masquée en place (moniteur {state.Monitor.Left},{state.Monitor.Top})");
+
+            // Sauvegarde l'état de la barre pour restauration après crash (garde-fou).
+            TaskbarRestoreWatcher.SaveTrayState(hwnd, state.Monitor, state.OriginalRect, state.OriginalEdge, IsWindowVisible(hwnd));
         }
         catch (Exception ex)
         {
@@ -366,7 +363,8 @@ public sealed class NativeTaskbarHiderService : IDisposable
         {
             var rect = state.HasOriginal ? state.OriginalRect : QueryRect(hwnd);
             if (rect.Width > 0 && rect.Height > 0)
-                SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height, SwpNoZOrder | SwpNoActivate);
+                SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height,
+                    SwpShowWindow | SwpNoActivate | SwpNoMove | SwpNoSize | SwpNoZOrder);
 
             ShowWindow(hwnd, SwShow);
 
@@ -390,6 +388,52 @@ public sealed class NativeTaskbarHiderService : IDisposable
         {
             FileLog.Write("taskbar", $"Restauration barre native échouée : {ex.Message}");
         }
+    }
+
+    /// <summary>Active ou désactive l'auto-hide sur TOUTES les barres natives (primaire et secondaires).</summary>
+    private void EnableNativeAutohide(bool enable)
+    {
+        try
+        {
+            var trays = FindAllTrays();
+            foreach (var tray in trays)
+            {
+                bool currently = IsNativeAutohideEnabled(tray);
+                if (currently == enable) continue;
+                var data = MakeAppBarData(tray);
+                data.LParam = enable ? (IntPtr)AbsAutohide : IntPtr.Zero;
+                uint result = SHAppBarMessage(AbmSetState, ref data);
+                FileLog.Write("taskbar", $"Native autohide {(enable ? "activé" : "désactivé")} sur {tray} : result={result}");
+            }
+        }
+        catch (Exception ex)
+        {
+            FileLog.Write("taskbar", $"Échec autohide natif : {ex.Message}");
+        }
+    }
+
+    private static List<IntPtr> FindAllTrays()
+    {
+        var result = new List<IntPtr>();
+        EnumWindows((hwnd, _) =>
+        {
+            string cls = GetClassNameText(hwnd);
+            if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd")
+                result.Add(hwnd);
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
+
+    private static bool IsNativeAutohideEnabled(IntPtr hwnd)
+    {
+        try
+        {
+            var data = MakeAppBarData(hwnd);
+            uint result = SHAppBarMessage(AbmGetState, ref data);
+            return (result & AbsAutohide) != 0;
+        }
+        catch { return false; }
     }
 
     private void CaptureOriginal(TrayState state)

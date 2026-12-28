@@ -341,4 +341,7 @@
   <data name="Notifications_AnimSlide" xml:space="preserve"><value>Slide in</value></data>
   <data name="Notifications_AnimFade" xml:space="preserve"><value>Fade in</value></data>
   <data name="Notifications_AnimNone" xml:space="preserve"><value>None</value></data>
+  <data name="Widget_Machine" xml:space="preserve"><value>Machine</value></data>
+  <data name="Widget_CpuUsage" xml:space="preserve"><value>CPU usage</value></data>
+  <data name="Widget_RamAvailable" xml:space="preserve"><value>RAM available</value></data>
 </root>
